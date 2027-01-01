@@ -50,6 +50,14 @@ Vor einer Entscheidung tatsächlichen Code, Lizenz, Testfälle und Laufzeitverha
 - Sensitivitätsanalyse, Szenariovergleich und Monte-Carlo-Simulation mit nachvollziehbaren Annahmen.
 - Abschließende Regressionstests und erst dann produktives Deployment.
 
+
+## Zielbasierter Einstieg – Wunschrente (P2/P4, [Issue #10](https://github.com/FelixGrueter/retirement-calculator/issues/10))
+- Alternativer, gleichwertiger Einstieg zur bestehenden Vermögensplanung: vom gewünschten monatlichen Brutto-Rentenziel im Alter ausgehen.
+- Erste Frage als Fullscreen-Onboarding mit klickbaren Kacheln in 500-EUR-Schritten (z. B. 1.500 €, 2.000 €, 2.500 €, 3.000 €), ohne Vorauswahl; optional eigener Betrag. Danach schrittweise im etablierten Design die Person(en), Geburts-/Rentenmonate, Auszahlungshorizont, bestehende Bruttorenten und Einnahmen, Kapital, Sparbeiträge, Rendite, Kaufkraft und Restkapital abfragen.
+- Rückwärts rechnen: aus der gewünschten Brutto-Gesamtversorgung und vorhandenen Brutto-Renten die private Versorgungslücke bestimmen; alternativ Ziel als zusätzliche private Entnahme angeben. Monatlich erforderliches Kapital zum Rentenbeginn, Sparrate, Vergleich mit geplantem Sparen und mögliche Unterdeckung berechnen. Ergebnisse mit Grafik, Live-Parametern und Jahresübersicht zusammenführen. Annahmen transparent anzeigen und intern genau rechnen.
+- Bei mehreren Parteien individuelle Ziele und Rententermine unterstützen; keine Doppelzählung der Einkommen oder Vermögen. Brutto/Netto sowie heutige Kaufkraft versus Nominalwerte unterscheiden. Test der Rückwärtsrechnung mit 0 % Rendite und unabhängiger Vorwärtsrechnung; keine implizite Garantie.
+- Reihenfolge: als Anforderung bereits bei der P0-Evaluierung berücksichtigen, Umsetzung nach Architekturentscheidung und Datenmodell. Bestehende Anwendung vorerst unverändert.
+
 ## Forschungsstand
 Die offiziellen Dokumentationen und GitHub-Projektbeschreibungen wurden verglichen; Kandidaten wurden noch nicht installiert, Quellcode nicht vollständig auditiert und Berechnungsergebnisse nicht getestet. Kein verifizierter vollständiger FLOSS-Ersatz für alle deutschen monatsgenauen Mehrpersonenanforderungen gefunden.
 
