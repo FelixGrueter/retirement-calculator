@@ -41,3 +41,9 @@ Freier Vermögenstopf bleibt intern in Float-Rechenpräzision (nicht ein vollst�
 
 ### Grenzen
 Browser-/visuelle Prüfung, echte Screenreader-Prüfung und vollständiger WCAG-Audit bleiben der Release-Prüfung vorbehalten. Keine neue steuerrechtliche oder finanzmathematische Annahme; die fachlichen Grenzen aus Agent 1 gelten weiterhin. Die Aufgabenführung ist datenabhängig und regelbasiert, nicht KI- oder extern-dienstgestützt.
+
+## Gemeinsame Release-Prüfung
+
+- Beide Agenten arbeiteten strikt sequenziell. Integrierter Stand: `4d18e4e5c954b71d5493ce2df288bb60966614c6` auf `main`. 84/84 Node-Tests und JS-Syntaxprüfungen erfolgreich.
+- GitHub Pages lieferte alle drei neuen JS-Dateien mit dem Cache-Tag `quality-ux-1` aus. Live geprüft: leerer Start, Aufgabenliste mit direktem Sprung zur Wunschrente, Regelrentenvorschlag April 2047, Zielende März 2065 und passende freiwillige Mindesthorizont-Wahl. Für 2.500 € Monatsziel, 1.500 € externe Rente, 0 % Rendite und leeres Kapital: 216.000 € Zusatzkapital bzw. 888,89 € monatlicher Mehrbedarf. Klick auf Zusatzsparrate erzeugte unabhängig finanzierte Kopie; Rückkehr zum Original zeigte unveränderte Lücke. Schnellzugriff-Annahmen und gezielter Fokus auf das fehlende Horizontfeld geprüft. Szenariokopie und ausschließlich fiktive Testdaten danach entfernt.
+- Vollständige mobile, Screenreader- und WCAG-Prüfung, Fachzertifizierung und weitere Sonderfälle bleiben offen. In GitHub Issues #1, #2, #7, #9 und #10 sind die Fortschritte dokumentiert.
