@@ -25,7 +25,7 @@ const ageYear=()=>new Date().getFullYear();
 function migrate(s){
  if(!s||!Array.isArray(s.parties)||!Array.isArray(s.assets)||!Array.isArray(s.phases))return blank();
  s.rate=Number.isFinite(s.rate)?s.rate:null;s.horizon=Number.isInteger(s.horizon)?s.horizon:null;
- for(const p of s.parties){p.age??=null;p.birthDate??=null;p.retireAge??=null;p.retireMonths??=null;p.manualDate??=null;p.ageRef??=null;if(!Object.hasOwn(p,"manualYear"))p.manualYear=p.year??null;p.name=String(p.name??"");p.color=COLORS[(p.id-1)%COLORS.length];}
+ for(const p of s.parties){p.age??=null;p.birthDate??=null;p.retireAge??=null;p.retireMonths??=null;p.manualDate??=null;p.ageRef??=null;if(!Object.hasOwn(p,"manualYear"))p.manualYear=Number.isInteger(p.birthDate)&&Number.isInteger(p.retireAge)?null:p.year??null;p.name=String(p.name??"");p.color=COLORS[(p.id-1)%COLORS.length];}
  for(const a of s.assets){if(Number.isFinite(a.amount))a.amount=roundCent(a.amount);a.kind??=a.date===BASE||a.dateYear===2026?"start":"deposit";if(a.kind==="start")a.date=BASE;}
  for(const q of s.phases){if(Number.isFinite(q.amount))q.amount=roundCent(q.amount);q.once??=false;}
  return s;
@@ -41,7 +41,7 @@ function partyFor(scope,create=false){if(scope==="start")return mainParty()||(cr
 function computeRetirementDate(p){
  if(Number.isInteger(p.manualDate))return p.manualDate;
  if(Number.isInteger(p.manualYear))return null;
- return Number.isInteger(p.birthDate)&&Number.isInteger(p.retireAge)?p.birthDate+p.retireAge*12+(p.retireMonths??0):null;
+ return Number.isInteger(p.birthDate)&&Number.isInteger(p.retireAge)?p.birthDate+p.retireAge*12+(p.retireMonths??0)+(p.retireDateRule==="age-next-month"?1:0):null;
 }
 function computeYear(p){
  const date=computeRetirementDate(p);if(Number.isInteger(date))return year(date);
@@ -51,7 +51,7 @@ function updateYear(p){
  if(Number.isInteger(p.birthDate)){p.age=Math.max(0,Math.floor((nowMonth()-p.birthDate)/12));p.ageRef=ageYear();}
  p.retireDate=computeRetirementDate(p);p.year=computeYear(p);
 }
-// Context-aware suggestions; never prefill or silently mutate an existing date.
+// Context-aware suggestions. Only explicitly linked dates follow their source.
 function regularRetirement(p){
  if(!Number.isInteger(p?.birthDate))return null;
  const y=year(p.birthDate),months=y<1947?780:y<=1958?780+y-1946:y<1964?792+2*(y-1958):804;
@@ -66,41 +66,81 @@ function suggestedRetirement(p){
 function dateSuggestions(p,kind,key,row={},today=nowMonth(),horizon=null){
  const current=Math.max(START,today),birth18=ageMonth(p,18),ret=suggestedRetirement(p),r=ret?.date,
   rlabel=ret?.approx?"Regelrente (geschätzt)":"Rentenbeginn",out=[];
- const push=(label,date)=>{if(Number.isInteger(date)&&date>=START&&date<=MAX&&!(key==="start"&&Number.isInteger(row.end)&&!row.once&&date>row.end)&&!(key==="end"&&Number.isInteger(row.start)&&date<row.start)&&!out.some(v=>v.date===date))out.push({label,date})};
- const rel=(label,offset)=>{if(Number.isInteger(r))push(label,r+offset)};
- if(kind==="retirement"){const reg=regularRetirement(p);if(reg&&reg.start>=1900*12&&reg.start<=MAX)return [{label:"Regulärer Rentenbeginn (vorauss.)",date:reg.start}];return []}
+ const push=(label,date,rule=null)=>{if(Number.isInteger(date)&&date>=START&&date<=MAX&&!(key==="start"&&Number.isInteger(row.end)&&!row.once&&date>row.end)&&!(key==="end"&&Number.isInteger(row.start)&&date<row.start)&&!out.some(v=>v.date===date))out.push({label,date,rule})};
+ const rel=(label,offset)=>{if(Number.isInteger(r))push(label,r+offset,"retirement:"+offset)};
+ if(kind==="retirement"){const reg=regularRetirement(p);if(reg&&reg.start>=1900*12&&reg.start<=MAX)return [{label:"Regulärer Rentenbeginn (vorauss.)",date:reg.start,rule:"regular-start"}];return []}
  if(kind==="avd"){
-  const limit=Number.isInteger(r)?r-1:MAX,add=(label,date)=>{if(Number.isInteger(date)&&date<=limit)push(label,date)};
-  if(Number.isInteger(birth18)&&birth18>=current)add("Ab 18. Geburtstag",birth18);
+  const limit=Number.isInteger(r)?r-1:MAX,add=(label,date,rule=null)=>{if(Number.isInteger(date)&&date<=limit)push(label,date,rule)};
+  if(Number.isInteger(birth18)&&birth18>=current)add("Ab 18. Geburtstag",birth18,"birthday:18:0");
   if(!Number.isInteger(birth18)||birth18<=current)add("Ab diesem Monat",current);
   return out;
  }
  if(key==="end"){
   if(kind==="in"){
-   if(Number.isInteger(birth18))push("Bis vor dem 18. Geburtstag",birth18-1);
+   if(Number.isInteger(birth18))push("Bis vor dem 18. Geburtstag",birth18-1,"birthday:18:-1");
    rel("Bis vor "+rlabel,-1);
   }else if(kind==="out"){
-   for(const a of [85,90,95])push("Bis zum "+a+". Geburtstag",ageMonth(p,a));
+   for(const a of [85,90,95])push("Bis zum "+a+". Geburtstag",ageMonth(p,a),"birthday:"+a+":0");
   }
-  if(Number.isInteger(row.start)){push("12 Monate",row.start+11);push("5 Jahre",row.start+59)}
-  if(Number.isInteger(horizon))push("Bis Berechnungsende",horizon*12+11);
+  if(Number.isInteger(row.start)){push("12 Monate",row.start+11,"duration:11");push("5 Jahre",row.start+59,"duration:59")}
+  if(Number.isInteger(horizon))push("Bis Berechnungsende",horizon*12+11,"horizon");
   return out;
  }
  if(kind==="out"||kind==="payout")rel(rlabel,0);
  if(kind==="in"||kind==="deposit"){
-  if(Number.isInteger(birth18)&&birth18>=current)push("Ab 18. Geburtstag",birth18);
+  if(Number.isInteger(birth18)&&birth18>=current)push("Ab 18. Geburtstag",birth18,"birthday:18:0");
   push("Ab diesem Monat",current);
   rel(rlabel,0);
  }else{
-  if(kind==="payout"||kind==="out")push("Zum 18. Geburtstag",birth18);
+  if(kind==="payout"||kind==="out")push("Zum 18. Geburtstag",birth18,"birthday:18:0");
   push("Ab diesem Monat",current);
  }
  return out;
 }
+// Persist provenance separately from the resolved month. Older plans have no provenance.
+function linkFor(p,kind,key,row){
+ return kind==="retirement"?(p?.retireDateRule==="age-next-month"?"regular-start":null):kind==="avd"?p?.avd?.dateLinks?.[key]:row?.dateLinks?.[key];
+}
+function linkLabel(rule){
+ if(rule==="regular-start")return "Rentenalter · Folgemonat";
+ if(rule==="horizon")return "Berechnungsende";
+ if(rule?.startsWith("retirement:"))return rule.endsWith(":-1")?"Monat vor Rentenbeginn":"Rentenbeginn";
+ if(rule?.startsWith("birthday:")){const [,age,off]=rule.split(":");return off==="-1"?"Monat vor dem "+age+". Geburtstag":age+". Geburtstag"}
+ if(rule==="duration:11")return "12 Monate ab Start";
+ if(rule==="duration:59")return "5 Jahre ab Start";
+ return "Bezugsdatum";
+}
+function resolveDateLink(p,rule,row,s){
+ if(typeof rule!=="string")return null;
+ const [type,a,b]=rule.split(":");let date=null;
+ if(type==="retirement"){const r=suggestedRetirement(p);if(r)date=r.date+Number(a)}
+ else if(type==="birthday"){const t=ageMonth(p,Number(a));if(Number.isInteger(t))date=t+Number(b)}
+ else if(type==="duration"&&Number.isInteger(row.start))date=row.start+Number(a);
+ else if(type==="horizon"&&Number.isInteger(s.horizon))date=s.horizon*12+11;
+ return Number.isInteger(date)&&date>=START&&date<=MAX?date:null;
+}
+function writeResolvedMonth(row,key,value){
+ row[key]=value;row[key+"Year"]=year(value);row[key+"Month"]=mon(value);
+}
+function recomputeLinkedDates(s){
+ for(const p of s.parties)updateYear(p);
+ for(const row of [...s.assets,...s.phases]){
+  const p=find(s.parties,row.party);if(!p)continue;
+  for(const key of ["date","start","end"]){const rule=row.dateLinks?.[key];if(rule)writeResolvedMonth(row,key,resolveDateLink(p,rule,row,s))}
+  if(row.once&&row.dateLinks?.start)writeResolvedMonth(row,"end",row.start);
+ }
+ for(const p of s.parties)if(p.avd?.dateLinks?.start)p.avd.start=resolveDateLink(p,p.avd.dateLinks.start,p.avd,s);
+}
+function setDateLink(owner,key,rule){
+ if(rule){(owner.dateLinks??={})[key]=rule}
+ else if(owner.dateLinks){delete owner.dateLinks[key];if(!Object.keys(owner.dateLinks).length)delete owner.dateLinks}
+}
+function retirementPickerValue(p){return p?.retireDateRule==="age-next-month"?computeRetirementDate(p):p?.manualDate}
 function dateSuggestionBody(p,kind,key,row,scope,id,value){
- const suggestions=dateSuggestions(p,kind,key,row,nowMonth(),state.horizon);
- if(!suggestions.length)return "";
- return '<div class="date-quick-label">Schnellauswahl</div><div class="date-quick-list">'+suggestions.map(({label,date})=>'<button type="button" class="date-quick'+(date===value?' selected':'')+'" data-quick-month="'+date+'" data-month-target="'+esc(id)+'" aria-pressed="'+(date===value)+'"><span>'+esc(label)+'</span><strong>'+esc(fmtFullMonth(date))+'</strong></button>').join("")+'</div>';
+ const suggestions=dateSuggestions(p,kind,key,row,nowMonth(),state.horizon),rule=linkFor(p,kind,key,row);
+ const linked=rule?'<div class="date-link-info"><span>↔ Verknüpft: '+esc(linkLabel(rule))+(Number.isInteger(value)?'':' · Bezug fehlt')+'</span><button type="button" class="date-unlink" data-unlink-month="'+esc(id)+'">Lösen</button></div>':"";
+ if(!suggestions.length)return linked;
+ return linked+'<div class="date-quick-label">Schnellauswahl</div><div class="date-quick-list">'+suggestions.map(({label,date,rule:optionRule})=>'<button type="button" class="date-quick'+((optionRule?rule===optionRule&&date===value:!rule&&date===value)?' selected':'')+'" data-quick-month="'+date+'" data-quick-rule="'+esc(optionRule??"")+'" data-month-target="'+esc(id)+'" aria-pressed="'+(optionRule?rule===optionRule&&date===value:!rule&&date===value)+'"><span>'+esc(label)+'</span><strong>'+esc(fmtFullMonth(date))+'</strong></button>').join("")+'</div>';
 }
 function dateSuggestionBox(p,kind,key,row,scope,id,value,list=""){
  return '<div class="date-suggestions" data-suggestion-kind="'+kind+'" data-suggestion-key="'+key+'" data-suggestion-party="'+(p?.id??"")+'" data-suggestion-scope="'+esc(scope)+'" data-suggestion-id="'+esc(id)+'" data-suggestion-list="'+list+'" data-suggestion-row="'+(row?.id??"")+'">'+dateSuggestionBody(p,kind,key,row??{},scope,id,value)+'</div>';
@@ -109,8 +149,11 @@ function refreshDateSuggestions(p){
  for(const el of document.querySelectorAll("[data-suggestion-kind]")){
   const d=el.dataset,party=find(state.parties,d.suggestionParty);if(p&&party!==p)continue;
   const row=d.suggestionList?find(state[d.suggestionList],d.suggestionRow):{},kind=d.suggestionKind,key=d.suggestionKey;
-  const value=kind==="retirement"?party?.manualDate:kind==="avd"?party?.avd?.start:row?.[key];
+  const value=kind==="retirement"?retirementPickerValue(party):kind==="avd"?party?.avd?.start:row?.[key];
   el.innerHTML=dateSuggestionBody(party,kind,key,row??{},d.suggestionScope,d.suggestionId,value);
+  const trigger=document.querySelector('[data-month-picker="'+d.suggestionId+'"]');
+  if(trigger){const display=Number.isInteger(value)?fmtFullMonth(value):"Monat und Jahr auswählen",node=trigger.querySelector(".month-trigger-text");trigger.dataset.value=value??"";trigger.setAttribute("aria-label",trigger.getAttribute("aria-label").split(":")[0]+": "+display);if(node){node.textContent=display;node.classList.toggle("placeholder",!Number.isInteger(value))}}
+
  }
 }
 function regularAgeQuick(p,scope){
@@ -130,7 +173,7 @@ function ageText(p){
  return Number.isInteger(p.age)?p.age+" Jahre (bisherige Angabe)":"–";
 }
 function retirementText(p){return Number.isInteger(p?.retireDate)?fmtFullMonth(p.retireDate):Number.isInteger(p?.year)?p.year+" · Monat offen":"–"}
-state.parties.forEach(updateYear);
+recomputeLinkedDates(state);
 const opts=(a,b,selected,placeholder="Bitte wählen")=>'<option value="" '+(selected==null?"selected":"")+'>'+placeholder+'</option>'+Array.from({length:b-a+1},(_,i)=>a+i).map(y=>'<option value="'+y+'" '+(y===selected?"selected":"")+'>'+y+'</option>').join("");
 const val=v=>esc(v??"");
 const scopeAttr=(scope,p)=>' data-scope="'+scope+'"'+(p?' data-party="'+p.id+'"':'');
@@ -172,18 +215,22 @@ function closeMonthPicker(restore=true){
  const trigger=monthContext?.trigger;monthContext=null;$("monthOverlay").hidden=true;
  if(trigger){trigger.setAttribute("aria-expanded","false");if(restore&&trigger.isConnected)trigger.focus()}
 }
-function setMonthValue(d,value){
- if(d.avdDate){const p=find(state.parties,d.party);if(p?.avd)p.avd[d.avdDate]=value;}else if(d.partyDate){
+function setMonthValue(d,value,rule=null){
+ if(d.avdDate){const p=find(state.parties,d.party);if(p?.avd){p.avd[d.avdDate]=value;setDateLink(p.avd,d.avdDate,rule)}}else if(d.partyDate){
   const p=targetParty(d,true);if(!p)return;
-  p[d.partyDate]=value;
+  if(d.partyDate==="manualDate"&&rule==="regular-start"){
+   const reg=regularRetirement(p);if(reg){p.retireAge=reg.years;p.retireMonths=reg.months;p.retireDateRule="age-next-month";p.manualDate=null;p.manualYear=null}
+  }else{p[d.partyDate]=value;if(d.partyDate==="manualDate")delete p.retireDateRule;}
+
   if(d.partyDate==="birthDate"&&value===null){p.age=null;p.ageRef=null}
   if(d.partyDate==="manualDate")p.manualYear=null;
   updateYear(p);
  }else if(d.list&&d.row&&d.date){
   const q=find(state[d.list],d.row);if(!q)return;
-  const k=d.date;q[k]=value;q[k+"Year"]=year(value);q[k+"Month"]=mon(value);
+  const k=d.date;writeResolvedMonth(q,k,value);setDateLink(q,k,rule);
   if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth}
  }
+ recomputeLinkedDates(state);
 }
 function applyMonth(value){
  const c=monthContext;if(!c)return;
@@ -195,10 +242,16 @@ function applyMonth(value){
 function chooseQuickMonth(d){
  const trigger=document.querySelector('[data-month-picker="'+d.monthTarget+'"]'),value=Number(d.quickMonth);
  if(!trigger||!Number.isInteger(value)||value<Number(trigger.dataset.min)||value>Number(trigger.dataset.max))return;
- setMonthValue(trigger.dataset,value);renderAll();
+ setMonthValue(trigger.dataset,value,d.quickRule||null);renderAll();
  document.querySelector('[data-month-picker="'+d.monthTarget+'"]')?.focus();
 }
 
+function unlinkMonth(id){
+ const trigger=document.querySelector('[data-month-picker="'+id+'"]');if(!trigger)return;
+ const value=trigger.dataset.value===""?null:Number(trigger.dataset.value);
+ setMonthValue(trigger.dataset,value,null);renderAll();
+ document.querySelector('[data-month-picker="'+id+'"]')?.focus();
+}
 function personalFields(p,scope,k){
  if(k===0)return partyInput(p,scope,"name","Name der Person oder Partei","text",'maxlength="60" placeholder="Name eingeben" autocomplete="off"');
  const attrs=scopeAttr(scope,p);
@@ -208,8 +261,8 @@ function personalFields(p,scope,k){
  return regularAgeQuick(p,scope)+partyInput(p,scope,"retireAge","Gewünschtes Rentenalter (Jahre)","number",'min="0" max="120" step="1" placeholder="Rentenalter eingeben"')+
  partyInput(p,scope,"retireMonths","Zusätzliche Monate (optional)","number",'min="0" max="11" step="1" placeholder="Monate eingeben"')+
  '<div class="computed"><span>Voraussichtlicher Renteneintritt</span><strong data-computed="'+scope+'" '+(p?'data-party="'+p.id+'"':'')+'>'+esc(retirementText(p))+'</strong></div>'+
- '<p class="input-note">Planungsdatum: Monat, in dem das gewünschte Rentenalter erreicht wird. Ein konkreter Rentenmonat hat Vorrang.</p>'+
- monthField({id:scope+"-retirement",label:"Konkreter Rentenmonat (optional, überschreibt Berechnung)",value:p?.manualDate,min:1900*12,max:MAX,hint:p?.manualYear,attrs:attrs+' data-party-date="manualDate"'})+dateSuggestionBox(p,"retirement","manualDate",{},scope,scope+"-retirement",p?.manualDate);
+ '<p class="input-note">Planungsdatum: Monat, in dem das gewünschte Rentenalter erreicht wird. Ein manuell festgelegter Rentenmonat hat Vorrang. Lösche ihn im Kalender, wenn stattdessen das Rentenalter bestimmen soll. Verknüpfte Zeiten folgen dem gewählten Renteneintritt.</p>'+
+ monthField({id:scope+"-retirement",label:"Konkreter Rentenmonat (optional, überschreibt Berechnung)",value:retirementPickerValue(p),min:1900*12,max:MAX,hint:p?.manualYear,attrs:attrs+' data-party-date="manualDate"'})+dateSuggestionBox(p,"retirement","manualDate",{},scope,scope+"-retirement",retirementPickerValue(p));
 }
 function dateField(row,k,label,list,scope,kind){
  const t=row[k],hint=!Number.isInteger(t)&&Number.isInteger(row[k+"Year"])?row[k+"Year"]:null;
@@ -224,7 +277,7 @@ function recordHtml(row,i,list,kind,scope){
  if(recurring)html+='<div class="dates">'+dateField(row,"start","Von",list,scope,kind)+dateField(row,"end","Bis (inklusive)",list,scope,kind)+'</div>';
  else if(!start)html+=dateField(row,list==="assets"?"date":"start","Zeitpunkt",list,scope,kind);
  if(recurring&&valid(row)&&Number.isFinite(row.amount))html+='<p class="phaseinfo" data-row-info="'+row.id+'">'+(row.end-row.start+1)+' Monate · '+money((row.end-row.start+1)*row.amount)+' geplant</p>';
- else if(recurring)html+='<p class="phaseinfo" data-row-info="'+row.id+'"></p>';
+ else if(recurring)html+='<p class="phaseinfo" data-row-info="'+row.id+'">'+(Number.isInteger(row.start)&&Number.isInteger(row.end)&&row.start>row.end?"Start liegt nach Ende – bitte Zeitraum korrigieren.":"")+'</p>';
  return html+'</div>';
 }
 const groups={
@@ -350,7 +403,7 @@ function renderResults(){
  }
  save();
 }
-function renderAll(){renderWizards();renderDrawer();renderResults()}
+function renderAll(){recomputeLinkedDates(state);renderWizards();renderDrawer();renderResults()}
 function updateBasics(){ $("rateExact").value=state.rate??"";$("horizon").innerHTML=opts(2027,2150,state.horizon) }
 function navigate(target,hash=true){
  closeMonthPicker(false);
@@ -374,10 +427,10 @@ function updatePartyInput(el){
  const d=el.dataset,p=targetParty(d,true);if(!p)return;
  if(d.partyField==="name"){p.name=el.value;for(const label of document.querySelectorAll('[data-party-label="'+p.id+'"]'))label.textContent=p.name||"Neue Partei";}
  else {const n=Number(el.value);p[d.partyField]=el.value===""||!Number.isFinite(n)||n<Number(el.min)||n>Number(el.max)?null:Math.trunc(n);if(d.partyField==="age")p.ageRef=ageYear();}
- updateYear(p);
+ recomputeLinkedDates(state);
  for(const label of document.querySelectorAll("[data-computed]")){if(label.dataset.party===String(p.id)||label.dataset.computed===d.scope)label.textContent=retirementText(p)}
  for(const b of document.querySelectorAll('.step-button[data-scope="'+d.scope+'"]'))if(Number(b.dataset.step)>0)b.disabled=!p.name.trim();
- if(d.partyField!=="name"){refreshDateSuggestions(p);for(const el of document.querySelectorAll('[data-avd-until="'+p.id+'"]'))el.textContent=Number.isInteger(p.retireDate)?"Letzter Sparmonat: "+fmtFullMonth(p.retireDate-1)+".":"Rentenmonat noch nicht festgelegt."; }
+ if(d.partyField!=="name"){refreshDateSuggestions(p);state.phases.filter(q=>q.party===p.id).forEach(updateRowInfo);for(const el of document.querySelectorAll('[data-avd-until="'+p.id+'"]'))el.textContent=Number.isInteger(p.retireDate)?"Letzter Sparmonat: "+fmtFullMonth(p.retireDate-1)+".":"Rentenmonat noch nicht festgelegt."; }
  renderPartyCards();renderResults();
 }
 function addRecord(d){
@@ -387,11 +440,11 @@ function addRecord(d){
  else state.phases.push({id,party:p.id,type:kind==="in"?"in":"out",once:kind==="payout",start:null,end:null,amount:null});
  renderAll();
 }
-function updateRowInfo(q){for(const node of document.querySelectorAll('[data-row-info="'+q.id+'"]'))node.textContent=valid(q)&&Number.isFinite(q.amount)?(q.end-q.start+1)+" Monate · "+money((q.end-q.start+1)*q.amount)+" geplant":""}
+function updateRowInfo(q){for(const node of document.querySelectorAll('[data-row-info="'+q.id+'"]'))node.textContent=valid(q)&&Number.isFinite(q.amount)?(q.end-q.start+1)+" Monate · "+money((q.end-q.start+1)*q.amount)+" geplant":Number.isInteger(q.start)&&Number.isInteger(q.end)&&q.start>q.end?"Start liegt nach Ende – bitte Zeitraum korrigieren.":""}
 function updateDate(el){
  const d=el.dataset,q=find(state[d.list],d.row);if(!q)return;const k=d.date,yk=k+"Year",mk=k+"Month";
  q[yk]=q[yk]??year(q[k]);q[mk]=q[mk]??mon(q[k]);q[d.part==="month"?mk:yk]=el.value===""?null:Number(el.value);
- q[k]=q[yk]===null||q[mk]===null?null:q[yk]*12+q[mk];if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth;}
+ q[k]=q[yk]===null||q[mk]===null?null:q[yk]*12+q[mk];setDateLink(q,k,null);recomputeLinkedDates(state);if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth;}
  if(d.list==="phases")updateRowInfo(q);renderResults();
 }
 function setStep(scope,step){step=Math.max(0,Math.min(STEPS.length-1,step));if(scope==="start")startStep=step;else extraStep=step;renderWizards();renderDrawer();renderResults()}
@@ -432,12 +485,13 @@ function init(){
  }else window.addEventListener("resize",()=>{if(result&&tab==="display")renderCapitalChart(result)});
  updateBasics();navigate(location.hash.slice(1)||"start",false);window.addEventListener("popstate",()=>navigate(location.hash.slice(1)||"start",false));window.addEventListener("resize",()=>{if(monthContext)positionMonthPopup()});
  document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el)}else if(el.id==="rateExact"){state.rate=el.value===""?null:Math.min(20,num(el.value));renderResults()}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?(el.value===""?null:roundCent(el.value)):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
- document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll()}else if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);refreshDateSuggestions();renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
+ document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll()}else if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);recomputeLinkedDates(state);refreshDateSuggestions();state.phases.forEach(updateRowInfo);renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
  document.addEventListener("click",e=>{
   if(e.target.id==="monthOverlay"){closeMonthPicker();return}
   const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+  if(d.unlinkMonth){unlinkMonth(d.unlinkMonth);return}
   if(d.quickMonth!==undefined){chooseQuickMonth(d);return}
-  if(d.regularAge){const p=targetParty(d),r=regularRetirement(p);if(r){p.retireAge=r.years;p.retireMonths=r.months;p.manualDate=null;p.manualYear=null;updateYear(p);renderAll()}return}
+  if(d.regularAge){const p=targetParty(d),r=regularRetirement(p);if(r){p.retireAge=r.years;p.retireMonths=r.months;updateYear(p);renderAll()}return}
   if(d.avdEndAge){const p=targetParty(d);if(p?.avd){p.avd.endAge=Number(d.avdEndAge);renderAll()}return}
   if(d.monthPicker){openMonthPicker(b);return}
   if(b.id==="monthPrev"&&monthContext){monthContext.year--;renderMonthPopup();return}

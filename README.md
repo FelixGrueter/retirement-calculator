@@ -28,3 +28,5 @@ Die Lizenz für eine spätere Open-Source-Veröffentlichung wird nach der techni
 
 ## Altersvorsorgedepot 2027
 Optional je Partei im letzten Formularschritt und Schnellzugriff. Details, Rechtsstand, Annahmen und Grenzen: [AVD-Modul](docs/AVD-2027.md). Automatisierte Tests: `node --test tests/*.test.cjs`.
+
+[Produktvision und Roadmap](docs/PRODUCT-VISION-AND-ROADMAP.md) · [Dauerhafte Entwicklungsregeln](AGENTS.md)
