@@ -5,7 +5,13 @@ Stand: 01.01.2027
 Die bisherige Version 7 wird ohne Funktionsausbau zu GitHub Pages migriert. Die bestehende Sites-Instanz bleibt unverändert. Erweiterungen erst nach Evaluierung der Alternativen.
 Die Erweiterungen sind vorgemerkt, nicht automatisch terminiert. Ziel: möglichst wenig Eigenentwicklung, nachvollziehbare monatliche Berechnung für deutsche Haushalte, FLOSS, Datenschutz und Wartbarkeit.
 
-## P0 – Open-Source-Evaluierung (als Nächstes)
+## Aktuelle Architekturentscheidung und Priorität (01.01.2027)
+- **Bestehende Anwendung und Datenbasis bleiben erhalten.** Kein Wechsel auf ein Drittwerkzeug. Andere Rechenkerne als Referenz und isolierte, lizenzgeprüfte Komponenten.
+- [Technische Evaluierung 2027](TECHNICAL-EVALUATION-2027.md) dokumentiert den Code-Audit, den Gesetzesabgleich und die bestandenen Referenztests beider Berechnungswege.
+- **Erste Funktionspriorität: AVD 2027 (#5)** mit direkter/mittelbarer Zulage, Kinderzulage, Starterbonus, Günstigerprüfung und korrekten Vertrags-/Auszahlungsregeln. Dafür nur die notwendige Erweiterung des bestehenden Datenmodells vorziehen, keine umfangreiche Neuentwicklung. Exakte AVD-Eingaben und Zuschusswerte sind notwendige Voraussetzung; Rundungsdarstellung abstimmen.
+- Zielorientierter Einstieg (#10) nutzt dieselbe Monatsengine und die AVD-Zahlungsströme. Anschließend übrige Ausbauschritte.
+
+## P0 – Open-Source-Evaluierung (erste Code-Analyse dokumentiert)
 ### Kandidaten
 - RetireGolden (AGPL-3.0-only): https://github.com/RetireGolden/RetireGolden – browserbasierte Haushaltsplanung, Szenarien und Monte Carlo. Separaten TypeScript-Rechenkern auf Wiederverwendbarkeit prüfen. Jahresmodell und US-Steuerlogik sind Hürden.
 - okama-planner (MIT): https://github.com/mbk-dev/okama-planner – monatliche Haushaltszahlungsströme, Ziele, Monte Carlo, Python. Prüfen, ob ein Backend auf einem eigenen VPS sinnvoller ist als eine statische Browser-App.
@@ -39,7 +45,7 @@ Vor einer Entscheidung tatsächlichen Code, Lizenz, Testfälle und Laufzeitverha
 - Live-Sidebar, verständliche Diagramme mit Jahres-Tooltip, Ereignismarkierungen, nominal/real umschaltbar, getrennte Jahresübersicht.
 - Szenarien speichern, duplizieren und vergleichen, lokaler Datenschutz, Fehlermeldungen, Rückgängig-Funktion bei Löschungen, mobile Bedienung.
 
-## P3 – Altersvorsorgedepot und deutsche Finanzlogik (wartet auf P0/P1)
+## AVD und deutsche Finanzlogik – erste Funktionspriorität (minimale P1-Erweiterung erforderlich)
 - Finanzfluss-Rechenmodule evaluieren, an das gemeinsame Datenmodell anbinden.
 - AVD als eigener Vermögenstopf je Person, Beiträge, Förderung, Kosten, Rendite, Auszahlungsphase getrennt abbilden.
 - Deutsche Steuer- und Förderregeln mit Rechtsstand, Quellen, Annahmen und Referenztests versionieren. Keine pauschale Übernahme US-spezifischer Modelle.
@@ -59,11 +65,11 @@ Vor einer Entscheidung tatsächlichen Code, Lizenz, Testfälle und Laufzeitverha
 - Reihenfolge: als Anforderung bereits bei der P0-Evaluierung berücksichtigen, Umsetzung nach Architekturentscheidung und Datenmodell. Bestehende Anwendung vorerst unverändert.
 
 ## Forschungsstand
-Die offiziellen Dokumentationen und GitHub-Projektbeschreibungen wurden verglichen; Kandidaten wurden noch nicht installiert, Quellcode nicht vollständig auditiert und Berechnungsergebnisse nicht getestet. Kein verifizierter vollständiger FLOSS-Ersatz für alle deutschen monatsgenauen Mehrpersonenanforderungen gefunden.
+Erste Quellcode-Analysen und neun lokale Referenztests sind dokumentiert. Fremdengine-Laufzeittests und vollständiger Steuer-/Rechtsaudit stehen noch aus. Kein verifizierter vollständiger FLOSS-Ersatz für alle deutschen monatsgenauen Mehrpersonenanforderungen gefunden.
 
 ## Migrationsstand und technische Anforderungen
 - Statische HTML-, CSS- und JavaScript-Anwendung, clientseitige Berechnung und lokaler Speicher; keine Server-Datenbank. GitHub Pages dient der aktuellen Version als Hosting.
 - Die alte Demo-Datensatz-Erkennung wurde aus dem öffentlich bereitgestellten Quellcode entfernt, um Namen und Beträge nicht zu veröffentlichen. Die leeren initialen Eingaben bleiben unverändert. Browser-Speicher ist origin-gebunden; Daten aus der bisherigen Website werden nicht automatisch übernommen.
 - Die bisherige Rechenlogik startet im Januar 2027, Basisstand Dezember 2026; dynamisches Basisdatum und Import vorhandener Planungen sind geplante Weiterentwicklungen.
 - Open-Source-Recherche ist eine Vorprüfung anhand öffentlicher Projektdokumentation, nicht ein abgeschlossener Code-Audit. Die endgültige Lizenzentscheidung ist offen. Keine externen Rechenbibliotheken wurden übernommen.
-- Priorisierung: zuerst Evaluierung und Architekturentscheidung, danach Datenmodell, Bedienbarkeit, AVD/deutsche Finanzlogik und fortgeschrittene Simulation. Die Issues sind die operative Aufgabenliste.
+- Priorisierung aktualisiert: AVD mit minimaler Datenmodellerweiterung zuerst; Zielsolver/Onboarding im Anschluss; weitere Bedienbarkeit und Simulation später. Die Issues sind die operative Aufgabenliste.
