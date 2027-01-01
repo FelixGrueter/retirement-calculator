@@ -11,6 +11,14 @@ const sum=a=>a.reduce((s,v)=>s+v,0);
 const roundHundred=n=>{const v=Number(n);return Number.isFinite(v)?Math.floor(v/100+Number.EPSILON*Math.abs(v/100)*4)*100:0};
 const exactMoney=n=>new Intl.NumberFormat("de-DE",{style:"currency",currency:"EUR"}).format(n??0);
 const roundCent=n=>Math.round(num(n)*100)/100;
+function validCashAmount(v){return typeof v==="number"&&Number.isFinite(v)&&v>=0&&Number.isSafeInteger(Math.round(v*100))}
+function draftNumber(value,min=0,max=Number.MAX_SAFE_INTEGER,integer=false){
+ if(value==null||String(value).trim()==="")return null;
+ const n=Number(value);
+ return Number.isFinite(n)&&n>=min&&n<=max&&(!integer||Number.isInteger(n))?n:null;
+}
+function draftMoney(value){const n=draftNumber(value);return validCashAmount(n)?roundCent(n):null}
+
 const money=n=>new Intl.NumberFormat("de-DE",{style:"currency",currency:"EUR",minimumFractionDigits:0,maximumFractionDigits:0}).format(roundHundred(n));
 const year=t=>Number.isInteger(t)?Math.floor(t/12):null,mon=t=>Number.isInteger(t)?t%12:null,fmtMonth=t=>MONTHS[mon(t)]+" "+year(t);
 const FULL_MONTHS=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
@@ -21,10 +29,10 @@ function validSensitivityRate(rate){return Number.isFinite(rate)&&rate>=-50&&rat
 const nowMonth=()=>new Date().getFullYear()*12+new Date().getMonth();
 const planStart=s=>Number.isInteger(s?.baseMonth)&&s.baseMonth>=START&&s.baseMonth<=MAX?s.baseMonth:START;
 const baseLabel=s=>fmtFullMonth(planStart(s)-1);
-const valid=(q,s)=>Number.isInteger(q.start)&&Number.isInteger(q.end)&&q.start>=planStart(s)&&q.start<=q.end&&q.end<=MAX;
+const valid=(q,s)=>Number.isInteger(q.start)&&Number.isInteger(q.end)&&q.start>=planStart(s)&&q.start<=q.end&&q.end<=MAX&&(!q.once||q.start===q.end);
 const active=(q,t,s)=>valid(q,s)&&t>=q.start&&t<=q.end;
 const activeParties=s=>s.parties.filter(p=>p.active&&p.name.trim());
-const nextId=a=>Math.max(0,...a.map(p=>p.id))+1;
+const nextId=a=>{const ids=new Set(a.map(p=>p.id));let id=1;while(ids.has(id))id++;return id};
 const blank=(today=nowMonth())=>({baseMonth:Math.min(MAX,Math.max(START,today)),mode:null,goal:{amount:null,end:null},rate:null,inflation:null,sensitivity:{low:null,high:null},horizon:null,parties:[],assets:[],phases:[]});
 const ageYear=()=>new Date().getFullYear();
 function migrate(s){
@@ -37,6 +45,13 @@ function migrate(s){
  for(const p of s.parties){p.age??=null;p.birthDate??=null;p.retireAge??=null;p.retireMonths??=null;p.manualDate??=null;p.ageRef??=null;if(!Object.hasOwn(p,"manualYear"))p.manualYear=Number.isInteger(p.birthDate)&&Number.isInteger(p.retireAge)?null:p.year??null;p.name=String(p.name??"");p.color=COLORS[(p.id-1)%COLORS.length];}
  for(const a of s.assets){if(Number.isFinite(a.amount))a.amount=roundCent(a.amount);a.kind??=a.date===BASE||a.dateYear===2026?"start":"deposit";if(a.kind==="start")a.date=planStart(s)-1;}
  for(const q of s.phases){if(Number.isFinite(q.amount))q.amount=roundCent(q.amount);q.once??=false;}
+ for(const row of [...s.assets,...s.phases]){
+  const party=s.parties.find(p=>p.id===row.party);
+  if(!party||Number.isInteger(computeRetirementDate(party)))continue;
+  const est=regularRetirement(party)?.start;
+  if(!Number.isInteger(est))continue;
+  for(const key of ["date","start","end"]){const rule=row.dateLinks?.[key];if(rule?.startsWith("retirement:")&&row[key]===est+Number(rule.split(":")[1]))row.dateLinks[key]=rule.replace("retirement:","retirement-estimate:")}
+ }
  return s;
 }
 let state=blank(),workspace,storageWarning="";
@@ -51,7 +66,7 @@ let result=null,tab="start",currentExtra=null,startStep=state.mode==="goal"&&!st
 function save(){
  workspace.scenarios.find(x=>x.id===workspace.active).plan=state;
  const ui=typeof document!=="undefined";
- if(ui&&$("activeScenario"))$("activeScenario").textContent=workspace.scenarios.find(x=>x.id===workspace.active).name;
+ if(ui&&$("activeScenario")){const name=workspace.scenarios.find(x=>x.id===workspace.active).name;$("activeScenario").textContent=name;$("activeScenario").title="Aktives Szenario: "+name}
  try{
   if(storageWarning){if(ui)$("saved").textContent="Nicht gespeichert · Daten prüfen";return}
   localStorage.setItem(WORKSPACE_KEY,JSON.stringify(workspace));
@@ -62,7 +77,7 @@ function save(){
 const mainParty=()=>state.parties[0]??null;
 const extras=()=>state.parties.slice(1);
 const find=(list,id)=>list.find(p=>p.id===Number(id));
-function createParty(){const id=nextId(state.parties),p={id,name:"",active:true,age:null,birthDate:null,retireAge:null,retireMonths:null,ageRef:null,manualDate:null,manualYear:null,retireDate:null,year:null,color:COLORS[(id-1)%COLORS.length]};state.parties.push(p);return p}
+function createParty(){const reserved=state.parties.flatMap(p=>[p.avd?.partner,p.avd?.taxPartner]).filter(Number.isSafeInteger).map(id=>({id})),id=nextId([...state.parties,...reserved]),p={id,name:"",active:true,age:null,birthDate:null,retireAge:null,retireMonths:null,ageRef:null,manualDate:null,manualYear:null,retireDate:null,year:null,color:COLORS[(id-1)%COLORS.length]};state.parties.push(p);return p}
 function partyFor(scope,create=false){if(scope==="start")return mainParty()||(create?createParty():null);if(scope==="extra"){let p=find(extras(),currentExtra);if(!p&&create){if(!mainParty())createParty();p=createParty();currentExtra=p.id}return p||null}return find(state.parties,scope)}
 function computeRetirementDate(p){
  if(Number.isInteger(p.manualDate))return p.manualDate;
@@ -93,7 +108,7 @@ function dateSuggestions(p,kind,key,row={},today=nowMonth(),horizon=null){
  const current=Math.max(planStart(state),today),birth18=ageMonth(p,18),ret=suggestedRetirement(p),r=ret?.date,
   rlabel=ret?.approx?"Regelrente (geschätzt)":"Rentenbeginn",out=[];
  const push=(label,date,rule=null)=>{if(Number.isInteger(date)&&date>=planStart(state)&&date<=MAX&&!(key==="start"&&Number.isInteger(row.end)&&!row.once&&date>row.end)&&!(key==="end"&&Number.isInteger(row.start)&&date<row.start)&&!out.some(v=>v.date===date))out.push({label,date,rule})};
- const rel=(label,offset)=>{if(Number.isInteger(r))push(label,r+offset,"retirement:"+offset)};
+ const rel=(label,offset)=>{if(Number.isInteger(r))push(label,r+offset,(ret.approx?"retirement-estimate:":"retirement:")+offset)};
  if(kind==="retirement"){const reg=regularRetirement(p);if(reg&&reg.start>=1900*12&&reg.start<=MAX)return [{label:"Regulärer Rentenbeginn (vorauss.)",date:reg.start,rule:"regular-start"}];return []}
  if(kind==="avd"){
   const limit=Number.isInteger(r)?r-1:MAX,add=(label,date,rule=null)=>{if(Number.isInteger(date)&&date<=limit)push(label,date,rule)};
@@ -131,6 +146,7 @@ function linkLabel(rule){
  if(rule==="regular-start")return "Rentenalter · Folgemonat";
  if(rule==="horizon")return "Berechnungsende";
  if(rule?.startsWith("retirement:"))return rule.endsWith(":-1")?"Monat vor Rentenbeginn":"Rentenbeginn";
+ if(rule?.startsWith("retirement-estimate:"))return (rule.endsWith(":-1")?"Monat vor ":"")+"Rentenbeginn (Regelrente als Schätzung, falls kein eigener Termin)";
  if(rule?.startsWith("birthday:")){const [,age,off]=rule.split(":");return off==="-1"?"Monat vor dem "+age+". Geburtstag":age+". Geburtstag"}
  if(rule==="duration:11")return "12 Monate ab Start";
  if(rule==="duration:59")return "5 Jahre ab Start";
@@ -139,7 +155,8 @@ function linkLabel(rule){
 function resolveDateLink(p,rule,row,s){
  if(typeof rule!=="string")return null;
  const [type,a,b]=rule.split(":");let date=null;
- if(type==="retirement"){const r=suggestedRetirement(p);if(r)date=r.date+Number(a)}
+ if(type==="retirement"){const r=computeRetirementDate(p??{});if(Number.isInteger(r))date=r+Number(a)}
+ else if(type==="retirement-estimate"){const r=suggestedRetirement(p);if(r)date=r.date+Number(a)}
  else if(type==="birthday"){const t=ageMonth(p,Number(a));if(Number.isInteger(t))date=t+Number(b)}
  else if(type==="duration"&&Number.isInteger(row.start))date=row.start+Number(a);
  else if(type==="horizon"&&Number.isInteger(s.horizon))date=s.horizon*12+11;
@@ -174,6 +191,7 @@ function dateSuggestionBox(p,kind,key,row,scope,id,value,list=""){
 }
 function refreshDateSuggestions(p){
  for(const el of document.querySelectorAll("[data-goal-start-text]"))el.textContent=retirementText(state.parties[0]);
+ for(const el of document.querySelectorAll("[data-horizon-suggestion]"))el.innerHTML=horizonQuickMarkup(state);
  for(const el of document.querySelectorAll("[data-goal-horizon-hint]"))el.textContent=Number.isInteger(state.goal?.end)?"Mindestens bis "+year(state.goal.end)+" rechnen.":"Zielende wählen, um den Mindesthorizont zu sehen.";
  for(const el of document.querySelectorAll("[data-suggestion-kind]")){
   const d=el.dataset,party=find(state.parties,d.suggestionParty);if(p&&party!==p)continue;
@@ -202,7 +220,7 @@ function ageText(p){
  return Number.isInteger(p.age)?p.age+" Jahre (bisherige Angabe)":"–";
 }
 function retirementText(p){return Number.isInteger(p?.retireDate)?fmtFullMonth(p.retireDate):Number.isInteger(p?.year)?p.year+" · Monat offen":"–"}
-recomputeLinkedDates(state);
+for(const sc of workspace.scenarios)recomputeLinkedDates(sc.plan);
 const opts=(a,b,selected,placeholder="Bitte wählen")=>'<option value="" '+(selected==null?"selected":"")+'>'+placeholder+'</option>'+Array.from({length:b-a+1},(_,i)=>a+i).map(y=>'<option value="'+y+'" '+(y===selected?"selected":"")+'>'+y+'</option>').join("");
 const val=v=>esc(v??"");
 const scopeAttr=(scope,p)=>' data-scope="'+scope+'"'+(p?' data-party="'+p.id+'"':'');
@@ -282,7 +300,7 @@ function unlinkMonth(id){
  document.querySelector('[data-month-picker="'+id+'"]')?.focus();
 }
 function personalFields(p,scope,k){
- if(k===0)return partyInput(p,scope,"name","Name der Person oder Partei","text",'maxlength="60" placeholder="Name eingeben" autocomplete="off"');
+ if(k===0)return partyInput(p,scope,"name","Name der Person oder Partei","text",'maxlength="60" placeholder="Name eingeben" autocomplete="off"')+(p&&!p.active?'<div class="status warn">Diese Partei ist pausiert. <button class="text-button" data-toggle-party="'+p.id+'">Partei aktivieren</button></div>':"");
  const attrs=scopeAttr(scope,p);
  if(k===1)return monthField({id:scope+"-birth",label:"Geburtsmonat und Geburtsjahr",value:p?.birthDate,min:1900*12,max:nowMonth(),hint:null,attrs:attrs+' data-party-date="birthDate"'})+
  '<div class="computed"><span>Aktuelles Alter</span><strong>'+esc(ageText(p))+'</strong></div>'+
@@ -328,14 +346,14 @@ function avdFields(p,scope="avd"){
  parties=activeParties(state).filter(q=>q.id!==p.id).map(q=>[q.id,q.name]),
  months=FULL_MONTHS.map((m,i)=>[i,m]),statuses=[["direct","Unmittelbar berechtigt"],["indirect","Mittelbar berechtigt (Ehe-/Lebenspartner)"],["none","Nicht förderberechtigt"]],
  overrides=a.yearOverrides??[],couldBe=k=>a.status===k||overrides.some(o=>o.status===k);
- const overrideFields=()=>'<div class="group-header"><h3>Abweichende Jahresannahmen</h3><button class="small" data-avd-override-add="'+p.id+'" '+(overrides.length>=124?"disabled":"")+'>+ Zeitraum</button></div><p class="input-note">Optional: für bestimmte Kalenderjahre den Förderstatus und/oder das eigene zvE abweichend angeben. Leerer Förderstatus und leeres zvE behalten die obigen Grundannahmen. zvE wirkt nur bei gewählter Steuerberechnung. Zeiträume dürfen sich nicht überschneiden.</p>'+
+ const overrideFields=()=>'<details class="avd-optional" '+(overrides.length?"open":"")+'><summary>Abweichende Jahresannahmen · '+overrides.length+(overrides.length===1?' Zeitraum':' Zeiträume')+'</summary><div class="avd-optional-body"><div class="group-header"><h3>Abweichende Jahresannahmen</h3><button class="small" data-avd-override-add="'+p.id+'" '+(overrides.length>=124?"disabled":"")+'>+ Zeitraum</button></div><p class="input-note">Optional: für bestimmte Kalenderjahre den Förderstatus und/oder das eigene zvE abweichend angeben. Leerer Förderstatus und leeres zvE behalten die obigen Grundannahmen. zvE wirkt nur bei gewählter Steuerberechnung. Zeiträume dürfen sich nicht überschneiden.</p>'+
  overrides.map((o,i)=>{
   const attrs=attr+' data-avd-override="'+i+'"',input=(k,l,extra)=>'<label>'+l+'<input '+attrs+' data-override-field="'+k+'" type="number" '+extra+' value="'+val(o[k])+'"></label>';
   return '<div class="record"><div class="record-top"><strong>Zeitraum '+(i+1)+'</strong><button class="icon-button" aria-label="Zeitraum entfernen" data-avd-override-remove="'+i+'"'+attr+'>×</button></div>'+
    input("from","Ab Jahr (inklusive)",'min="2027" max="2150" step="1"')+input("to","Bis Jahr (inklusive)",'min="2027" max="2150" step="1"')+
    '<label>Förderstatus<select '+attrs+' data-override-field="status"><option value="">Wie Grundannahme</option>'+statuses.map(([v,l])=>'<option value="'+v+'" '+(o.status===v?"selected":"")+'>'+esc(l)+'</option>').join("")+'</select></label>'+
    input("zve","Eigenes jährliches zvE (€), optional",'min="0" step="0.01" placeholder="Wie Grundannahme"')+'</div>';
- }).join("");
+ }).join("")+'</div></details>';
  if(!a.enabled)return '<p class="input-note">Optional: separates steuerlich gefördertes Altersvorsorgedepot ab 2027.</p><button class="primary" data-avd-toggle="'+p.id+'">+ Altersvorsorgedepot hinzufügen</button>';
  return '<div class="avd-fields"><button class="danger-outline" data-avd-toggle="'+p.id+'">AVD deaktivieren</button><p class="input-note">Ein neuer zertifizierter Vertrag je Person. Beträge in Euro und Cent, zusätzliche Sparbeiträge neben dem freien Depot.</p>'+
  monthField({id:scope+"-avd-start-"+p.id,label:"Sparbeginn",value:a.start,min:planStart(state),max:MAX,hint:null,attrs:attr+' data-avd-date="start"'})+dateSuggestionBox(p,"avd","start",{},scope,scope+"-avd-start-"+p.id,a.start)+'<p class="input-note">Ab 18 ist ein Planungsvorschlag, keine automatische Förderberechtigung. Sparphase bis zum Monat vor Rentenbeginn. <span data-avd-until="'+p.id+'">'+(Number.isInteger(p.retireDate)?'Letzter Sparmonat: '+esc(fmtFullMonth(p.retireDate-1))+'.':'Rentenmonat noch nicht festgelegt.')+'</span></p>'+
@@ -345,15 +363,15 @@ function avdFields(p,scope="avd"){
  '<p class="input-note">Wähle nur eine rechtlich bestehende Berechtigung nach §§ 10a, 79 EStG. Keine automatische Statusprüfung. Unter 120 € Eigenbeitrag pro Jahr keine direkte Zulage.</p>'+
  (couldBe("indirect")?select("partner","Direkt berechtigte Partnerpartei",parties):"")+
  (couldBe("direct")?check("bonus","Einsteigerbonus noch nie erhalten und bei Anspruch unter 25")+(p.birthDate%12===0?check("janBonus","Geburtstag nach dem 1. Januar (für Bonus im 25. Lebensjahr)"):""):"")+
- '<div class="group-header"><h3>Kinderzulagen</h3><button class="small" data-avd-child-add="'+p.id+'">+ Kind</button></div><p class="input-note">Nur rechtlich zugeordnete Kindergeldjahre; dieselbe Kennung pro Kind in allen Parteien verwenden.</p>'+
- (a.children??[]).map((c,i)=>'<div class="record"><div class="record-top"><strong>Kind</strong><button class="icon-button" data-avd-child-remove="'+i+'"'+attr+'>×</button></div>'+[["id","Kennung","text"],["from","Anspruch ab (Jahr)","number"],["to","Anspruch bis (Jahr, inklusive)","number"]].map(([k,l,t])=>'<label>'+l+'<input type="'+t+'" '+attr+' data-avd-child="'+i+'" data-child-field="'+k+'" value="'+val(c[k])+'" '+(t==="number"?'min="2027" max="2150" step="1"':"")+'></label>').join("")+'</div>').join("")+
+ '<details class="avd-optional" '+(a.children?.length?"open":"")+'><summary>Kinderzulagen · '+(a.children?.length??0)+((a.children?.length??0)===1?' Kind':' Kinder')+'</summary><div class="avd-optional-body"><div class="group-header"><h3>Kinderzulagen</h3><button class="small" data-avd-child-add="'+p.id+'">+ Kind</button></div><p class="input-note">Nur rechtlich zugeordnete Kindergeldjahre; dieselbe Kennung pro Kind in allen Parteien verwenden.</p>'+
+ (a.children??[]).map((c,i)=>'<div class="record"><div class="record-top"><strong>Kind</strong><button class="icon-button" data-avd-child-remove="'+i+'" aria-label="Kind entfernen"'+attr+'>×</button></div>'+[["id","Kennung","text"],["from","Anspruch ab (Jahr)","number"],["to","Anspruch bis (Jahr, inklusive)","number"]].map(([k,l,t])=>'<label>'+l+'<input type="'+t+'" '+attr+' data-avd-child="'+i+'" data-child-field="'+k+'" value="'+val(c[k])+'" '+(t==="number"?'min="2027" max="2150" step="1"':"")+'></label>').join("")+'</div>').join("")+'</div></details>'+
  select("taxMode","Günstigerprüfung (zusätzliche Einkommensteuerentlastung)",[["single","Einzelveranlagung"],["joint","Zusammenveranlagung"],["none","Nicht berechnen"]])+
  (a.taxMode==="joint"?select("taxPartner","Steuerpartner (gegenseitig auswählen)",parties):"")+
  (["single","joint"].includes(a.taxMode)?field("zve","Jährliches eigenes zu versteuerndes Einkommen vor AVD-Abzug (€), Grundannahme","number",'min="0" step="0.01"')+check("reinvest","Zusätzliche Steuerentlastung in freies Depot einzahlen"):"")+
  '<p class="input-note">Bei Zusammenveranlagung jeweils eigenes zvE angeben, nicht zweimal das gemeinsame Einkommen. Steuerentlastung nach Tarif, ohne Soli und Kirchensteuer. Ehepartnerzuordnung und Veranlagungsart gelten im gesamten Szenario.</p>'+overrideFields()+
  select("creditMonth","Angenommener Zuflussmonat der Förderung im Folgejahr (ohne Auswahl: Juni)",months)+
  field("fee","Jährliche Depotkosten (% des Bestands)","number",'min="0" max="100" step="0.01"')+
- '<h3>Auszahlung</h3><div class="computed"><span>Rentenbeginn</span><strong data-computed="'+scope+'" data-party="'+p.id+'">'+esc(retirementText(p))+'</strong></div>'+
+ '<h3>Auszahlung</h3><div class="computed"><span>Rentenbeginn</span><strong data-computed="'+scope+'" data-party="'+p.id+'">'+esc(retirementText(p))+'</strong></div><button class="text-button" data-edit-retirement="'+p.id+'">Rentenbeginn bearbeiten</button>'+
  check("early","Früherer gesetzlicher Altersrentenbeginn ist bestätigt (unter 65)")+
  field("endAge","Auszahlungsende im Alter (mindestens 85)","number",'min="85" max="120" step="1"')+'<p class="input-note" data-avd-end-text="'+p.id+'">'+esc(avdEndText(p))+'</p>'+avdEndQuick(p,scope)+
  field("payoutRate","Jährliche Rendite in der Auszahlungsphase (%)","number",'min="0" max="20" step="0.01"')+
@@ -362,16 +380,25 @@ function avdFields(p,scope="avd"){
 }
 function updateAvdInput(el){
  const d=el.dataset,p=find(state.parties,d.party);if(!p?.avd)return;
- if(d.avdField){const k=d.avdField;p.avd[k]=el.type==="checkbox"?el.checked:el.value===""?null:["status","taxMode"].includes(k)?el.value:Number(el.value)}
- else if(d.overrideField){const o=p.avd.yearOverrides?.[Number(d.avdOverride)];if(o)o[d.overrideField]=el.value===""?null:d.overrideField==="status"?el.value:Number(el.value)}
- else if(d.childField){const c=p.avd.children?.[Number(d.avdChild)];if(c)c[d.childField]=el.value===""?null:d.childField==="id"?el.value:Number(el.value)}
+ if(d.avdField){
+  const k=d.avdField;
+  p.avd[k]=el.type==="checkbox"?el.checked:el.value===""?null:["status","taxMode"].includes(k)?el.value:
+   ["partner","taxPartner"].includes(k)?draftNumber(el.value,1,999999999,true):
+   ["extraMonth","creditMonth"].includes(k)?draftNumber(el.value,0,11,true):
+   k==="endAge"?draftNumber(el.value,0,120,true):draftMoney(el.value);
+ }
+ else if(d.overrideField){const o=p.avd.yearOverrides?.[Number(d.avdOverride)];if(o)o[d.overrideField]=el.value===""?null:d.overrideField==="status"?el.value:d.overrideField==="zve"?draftMoney(el.value):draftNumber(el.value,2027,2150,true)}
+ else if(d.childField){const c=p.avd.children?.[Number(d.avdChild)];if(c)c[d.childField]=el.value===""?null:d.childField==="id"?el.value.slice(0,1000):draftNumber(el.value,2027,2150,true)}
  if(d.avdField==="endAge"){for(const el of document.querySelectorAll('[data-avd-end-text="'+p.id+'"]'))el.textContent=avdEndText(p);for(const b of document.querySelectorAll('[data-avd-end-age][data-party="'+p.id+'"]')){const selected=Number(b.dataset.avdEndAge)===p.avd.endAge;b.classList.toggle("selected",selected);b.setAttribute("aria-pressed",String(selected))}}
  renderResults();
 }
 
 const isGoal=()=>state.mode==="goal";
+let modeExpanded=false,goalCopyNotice=null;
 function modeSelection(){
- return '<section class="panel mode-panel"><h2>Wie möchtest du deine Rente planen?</h2><div class="mode-grid"><button class="mode-choice" data-mode="forward" aria-pressed="'+(state.mode==="forward")+'"><strong>Vom heutigen Vermögen</strong><span>Kapital, Einzahlungen und Entnahmen vorwärts berechnen.</span></button><button class="mode-choice" data-mode="goal" aria-pressed="'+isGoal()+'"><strong>Von der Wunschrente</strong><span>Zielrente auswählen und den Kapital- und Sparbedarf ermitteln.</span></button></div></section>';
+ const mode=state.mode,selected=mode==="goal"?"Von der Wunschrente":"Vom heutigen Vermögen";
+ if(mode&&!modeExpanded)return '<section class="panel mode-panel mode-compact"><div><small>Berechnungsweg</small><strong>'+selected+'</strong></div><div class="action-row"><button type="button" class="text-button" data-resume-plan="1">Offene Angaben prüfen</button><button type="button" class="secondary" data-change-mode="1">Modus wechseln</button></div></section>';
+ return '<section class="panel mode-panel"><div class="section-title"><h2>Wie möchtest du deine Rente planen?</h2>'+(mode?'<button class="text-button" data-change-mode="1">Schließen</button>':'')+'</div><div class="mode-grid"><button class="mode-choice" data-mode="forward" aria-pressed="'+(mode==="forward")+'"><strong>Vom heutigen Vermögen</strong><span>Kapital, Einzahlungen und Entnahmen vorwärts berechnen.</span></button><button class="mode-choice" data-mode="goal" aria-pressed="'+(mode==="goal")+'"><strong>Von der Wunschrente</strong><span>Zielrente auswählen und den Kapital- und Sparbedarf ermitteln.</span></button></div>'+(mode?'<p class="input-note">Beim Wechsel bleiben deine eingegebenen Angaben gespeichert. Im Wunschrentenmodus kommen automatische Zielentnahmen zu deinen manuellen Entnahmen hinzu.</p>':'')+'</section>';
 }
 function goalAmountFields(){
  const amount=state.goal?.amount;
@@ -387,9 +414,18 @@ function goalEndFields(scope){
 function inflationField(){
  return '<label>Inflation p. a. (%) · optional<input type="number" min="-10" max="30" step="any" data-plan-field="inflation" value="'+val(state.inflation)+'" placeholder="Keine Annahme"></label><p class="input-note">Kaufkraft zum '+esc(baseLabel(state))+'; unveränderte nominale Ein- und Auszahlungen. 0 % ist möglich, negative Werte bedeuten Deflation (−10 bis 30 %).</p>';
 }
+function minimumHorizon(plan){
+ if(plan.mode!=="goal"||!Number.isInteger(plan.goal?.end)||plan.goal.end<planStart(plan)||plan.goal.end>MAX)return null;
+ const y=year(plan.goal.end);
+ return !Number.isInteger(plan.horizon)||plan.horizon<y?y:null;
+}
+function horizonQuickMarkup(plan){
+ const y=minimumHorizon(plan);
+ return y===null?"":'<button type="button" class="date-quick" data-horizon-quick="'+y+'"><span>Bis zum Zielende rechnen</span><strong>'+y+'</strong></button><p class="input-note">Übernimmt dieses Jahr einmalig. Bei geändertem Zielende wird der Vorschlag neu angezeigt.</p>';
+}
 function planFields(){
  const y=year(state.goal?.end);
- return '<label>Jährliche Rendite (%)<input type="number" min="0" max="20" step="0.01" data-plan-field="rate" value="'+val(state.rate)+'" placeholder="Rendite eingeben"></label><label>Berechnung bis (Jahr)<select data-plan-field="horizon">'+opts(year(planStart(state)),2150,state.horizon)+'</select></label>'+inflationField()+'<p class="input-note" data-goal-horizon-hint>'+(y?"Mindestens bis "+y+" rechnen.":"Zielende wählen, um den Mindesthorizont zu sehen.")+'</p>';
+ return '<label>Jährliche Rendite (%)<input type="number" min="0" max="20" step="0.01" data-plan-field="rate" value="'+val(state.rate)+'" placeholder="Rendite eingeben"></label><label>Berechnung bis (Jahr)<select data-plan-field="horizon">'+opts(year(planStart(state)),2150,state.horizon)+'</select></label><div class="horizon-quick" data-horizon-suggestion>'+horizonQuickMarkup(state)+'</div>'+inflationField()+(isGoal()?'<p class="input-note" data-goal-horizon-hint>'+(y?"Mindestens bis "+y+" rechnen.":"Zielende wählen, um den Mindesthorizont zu sehen.")+'</p>':"");
 }
 function wizardSteps(scope){return scope==="start"&&isGoal()?[-1,0,1,2,3,4,5,6,7]:[0,1,2,3,4,5,6]}
 function stepTitle(step){return step===-1?"Wunschrente":step===7?"Planungszeitraum":isGoal()&&step===5?"Weitere Auszahlungen":STEPS[step]}
@@ -401,9 +437,9 @@ function updateGoalAmount(value){
  renderResults();
 }
 function updatePlanField(field,value){
- if(field==="rate")state.rate=value===""?null:Math.min(20,num(value));
+ if(field==="rate")state.rate=draftNumber(value,0,20);
  else if(field==="inflation")state.inflation=value!==""&&validInflation(Number(value))?Number(value):null;
- else {state.horizon=value===""?null:Number(value);recomputeLinkedDates(state);refreshDateSuggestions();state.phases.forEach(updateRowInfo)}
+ else {state.horizon=draftNumber(value,year(planStart(state)),2150,true);recomputeLinkedDates(state);refreshDateSuggestions();state.phases.forEach(updateRowInfo)}
  const el=$({rate:"rateExact",horizon:"horizon",inflation:"inflationExact"}[field]);if(el&&el!==document.activeElement)el.value=state[field]??"";
  for(const node of document.querySelectorAll('[data-plan-field="'+field+'"]'))if(node!==document.activeElement)node.value=state[field]??"";
  renderResults();
@@ -418,9 +454,17 @@ function stepContent(p,scope,step){
  return avdFields(p,scope);
 }
 const descriptions=["Wie soll die Partei in der Planung heißen?","Wähle deinen Geburtsmonat und das Geburtsjahr.","Berechne den geplanten Renteneintritt.","Erfasse das bereits vorhandene Vermögen.","Lege regelmäßige und einmalige Einzahlungen fest.","Plane regelmäßige und einmalige Auszahlungen.","Optional: staatlich geförderte Altersvorsorge ab 2027."];
+function wizardStepComplete(p,scope,step){
+ if(step===-1)return validCashAmount(state.goal?.amount)&&state.goal.amount>0;
+ if(step===0)return !!p?.name.trim();
+ if(step===1)return Number.isInteger(p?.birthDate);
+ if(step===2)return Number.isInteger(p?.retireDate)&&(!isGoal()||validCashAmount(p.pensionGross));
+ if(step===7)return Number.isInteger(state.goal?.end)&&Number.isFinite(state.rate)&&Number.isInteger(state.horizon)&&state.horizon>=year(state.goal.end);
+ return false; // optional payment modules have no mandatory completion state
+}
 function wizardHtml(p,scope,step){
  const title=scope==="start"?"Hauptpartei":p?.name||"Neue Partei",steps=wizardSteps(scope),index=Math.max(0,steps.indexOf(step));step=steps[index];
- return '<div class="wizard"><nav class="panel steps" aria-label="Formularschritte">'+steps.map((i,j)=>'<button class="step-button '+(j<index?"done":"")+'" '+scopeAttr(scope,p)+' data-step="'+i+'" '+(i===step?'aria-current="step"':'')+' '+(i>0&&!p?.name.trim()?"disabled":"")+'><span class="step-num">'+(j+1)+'</span>'+stepTitle(i)+'</button>').join("")+'</nav><section class="panel wizard-form"><div class="form-heading"><p>'+esc(title)+'</p><h2>'+stepTitle(step)+'</h2><p>'+stepDescription(step)+'</p></div><div class="fields">'+stepContent(p,scope,step)+'</div><div class="wizard-footer"><button class="secondary" '+scopeAttr(scope,p)+' data-step="'+(steps[index-1]??step)+'" '+(index===0?"disabled":"")+'>Zurück</button><span class="step-progress">Schritt '+(index+1)+' von '+steps.length+'</span><button class="primary" '+scopeAttr(scope,p)+' data-next="'+step+'">'+(index===steps.length-1?(scope==="start"&&!isGoal()?"Weitere Parteien":"Zur Anzeige"):"Weiter")+'</button></div></section></div>';
+ return '<div class="wizard"><nav class="panel steps" aria-label="Formularschritte">'+steps.map((i,j)=>'<button class="step-button '+(wizardStepComplete(p,scope,i)?"done":"")+'" '+scopeAttr(scope,p)+' data-step="'+i+'" '+(i===step?'aria-current="step"':'')+' '+(i>0&&!p?.name.trim()?"disabled":"")+'><span class="step-num">'+(j+1)+'</span>'+stepTitle(i)+'</button>').join("")+'</nav><section class="panel wizard-form"><div class="form-heading"><p>'+esc(title)+'</p><h2 tabindex="-1">'+stepTitle(step)+'</h2><p>'+stepDescription(step)+'</p></div><div class="fields">'+stepContent(p,scope,step)+'</div><div class="wizard-footer"><button class="secondary" '+scopeAttr(scope,p)+' data-step="'+(steps[index-1]??step)+'" '+(index===0?"disabled":"")+'>Zurück</button><span class="step-progress">Schritt '+(index+1)+' von '+steps.length+'</span><button class="primary" '+scopeAttr(scope,p)+' data-next="'+step+'">'+(index===steps.length-1?(scope==="start"&&!isGoal()?"Weitere Parteien":"Zur Anzeige"):"Weiter")+'</button></div></section></div>';
 }
 function renderPartyCards(){
  $("partyCards").innerHTML=extras().map(p=>'<button class="party-card '+(p.id===currentExtra?"selected":"")+'" data-select-party="'+p.id+'"><span class="dot" style="background:'+p.color+'"></span><div><strong>'+esc(p.name||"Neue Partei")+'</strong><small>'+(p.active?"Aktiv":"Pausiert")+(p.year?" · Rente "+esc(retirementText(p)):"")+'</small></div></button>').join("");
@@ -434,7 +478,7 @@ function renderWizards(){
 function renderDrawer(){
  const currentOpen=new Set(Array.from($("drawerContent").querySelectorAll("details[open]")).map(d=>d.dataset.detail));
  const first=!$("drawerContent").innerHTML;
- $("drawerContent").innerHTML=(isGoal()?'<details class="drawer-party goal-drawer" data-detail="goal" '+(currentOpen.has("goal")?"open":"")+'><summary>Wunschrente und Zeitraum</summary><div class="drawer-inner">'+goalAmountFields()+goalEndFields("goal-drawer")+'</div></details>':"")+(state.parties.length?state.parties.map(p=>{
+ $("drawerContent").innerHTML='<details class="drawer-party" data-detail="assumptions" '+(currentOpen.has("assumptions")?"open":"")+'><summary>Berechnungsannahmen</summary><div class="drawer-inner">'+planFields()+'</div></details>'+(isGoal()?'<details class="drawer-party goal-drawer" data-detail="goal" '+(currentOpen.has("goal")?"open":"")+'><summary>Wunschrente und Zeitraum</summary><div class="drawer-inner">'+goalAmountFields()+goalEndFields("goal-drawer")+'</div></details>':"")+(state.parties.length?state.parties.map(p=>{
  const scope=String(p.id),sub=(id,title,body)=>'<details class="drawer-section" data-detail="'+p.id+'-'+id+'" '+(currentOpen.has(p.id+"-"+id)?"open":"")+'><summary>'+title+'</summary><div>'+body+'</div></details>';
  return '<details class="drawer-party" data-detail="p'+p.id+'" '+(currentOpen.has("p"+p.id)||(first&&p===mainParty())?"open":"")+'><summary><span class="dot" style="background:'+p.color+'"></span> <span data-party-label="'+p.id+'">'+esc(p.name||"Neue Partei")+'</span>'+(p.active?"":" (pausiert)")+'</summary><div class="drawer-inner">'+sub("person","Name, Alter und Renteneintritt",personalFields(p,scope,0)+personalFields(p,scope,1)+personalFields(p,scope,2)+(isGoal()?pensionField(p,scope):""))+sub("capital","Startkapital",recordGroup(p,scope,"start"))+sub("in","Einzahlungen",recordGroup(p,scope,"in")+recordGroup(p,scope,"deposit"))+sub("out","Auszahlungen",recordGroup(p,scope,"out")+recordGroup(p,scope,"payout"))+sub("avd","Altersvorsorgedepot",avdFields(p,scope))+(p===mainParty()?"":'<div class="party-actions"><button class="secondary" data-toggle-party="'+p.id+'">'+(p.active?"Partei pausieren":"Partei aktivieren")+'</button><button class="danger-outline" data-delete-party="'+p.id+'">Partei löschen</button></div>')+'</div></details>'
  }).join(""):'<p class="empty">Noch keine Parteien erfasst.</p><button class="primary" data-tab="start">Zur Erfassung</button>');
@@ -450,8 +494,57 @@ function renderSummary(){
  return '<div class="summary-card"><h3><i class="dot" style="background:'+p.color+'"></i>'+esc(p.name)+'</h3><dl>'+[["Geburtsmonat",fmtFullMonth(p.birthDate)],["Alter",ageText(p)],["Renteneintritt",retirementText(p)],["Startkapital",money(capital)],["Einzahlungen geplant",money(one+plannedTotal(p,"in"))],["Auszahlungen geplant",money(plannedTotal(p,"out"))]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join("")+'</dl>'+(p===mainParty()?"":'<button class="danger-outline summary-delete" data-delete-party="'+p.id+'">Partei löschen</button>')+'</div>'
  }).join(""):'<p class="empty">Noch keine Familienpartei erfasst.</p>';
 }
+function planningTasks(plan,projection=null){
+ const tasks=[],main=plan.parties[0],ps=activeParties(plan),goal=plan.mode==="goal",g=plan.goal??{},start=planStart(plan);
+ const add=(key,title,detail,party=null,step=null,field=null)=>tasks.push({key,title,detail,party,step,field});
+ if(!plan.mode){add("mode","Berechnungsweg wählen","Starte mit deiner Wunschrente oder deinem Vermögen.");return tasks}
+ if(goal&&(!validCashAmount(g.amount)||g.amount<=0))add("goal","Wunschrente eintragen","Wähle einen Betrag in den Kacheln oder gib einen eigenen ein.",main?.id??null,-1);
+ if(!main?.name.trim())add("main","Hauptpartei benennen","Gib der ersten Partei einen Namen.",main?.id??null,0);
+ for(const p of plan.parties.slice(1))if(p.active&&!p.name.trim())add("party-"+p.id,"Weitere Partei benennen","Die unbenannte Partei wird derzeit nicht mitgerechnet.",p.id,0);
+ if(main?.name.trim()&&!main.active&&(goal||!ps.length))add("parties","Hauptpartei aktivieren","Diese Partei ist pausiert und wird nicht mitgerechnet.",main.id,0);
+ if(goal){
+  if(main?.name.trim()&&(!Number.isInteger(main.retireDate)||main.retireDate<start||main.retireDate>MAX))add("retirement","Rentenbeginn festlegen","Die Wunschrente beginnt mit dem Renteneintritt der Hauptpartei.",main.id,2);
+  for(const p of ps)if(!validCashAmount(p.pensionGross)||(p.pensionGross>0&&(!Number.isInteger(p.retireDate)||p.retireDate>MAX)))add("pension-"+p.id,"Rentenansprüche · "+p.name,"Monatliche Bruttoansprüche und Rentenmonat ergänzen. 0 € ist eine bewusste Angabe.",p.id,2);
+  if(!Number.isInteger(g.end)||g.end<start||g.end>MAX||(Number.isInteger(main?.retireDate)&&g.end<main.retireDate))add("goalEnd","Zielende wählen","Lege fest, bis zu welchem Monat die Wunschrente laufen soll.",main?.id??null,7);
+ }
+ for(const p of ps){
+  const a=plan.assets.filter(a=>a.party===p.id&&(!validCashAmount(a.amount)||!Number.isInteger(a.date)||a.date<start-1||a.date>MAX));
+  const q=plan.phases.filter(q=>q.party===p.id&&(!validCashAmount(q.amount)||!valid(q,plan)));
+  for(const [key,title,count,step] of [["capital","Startkapital",a.filter(a=>a.kind==="start").length,3],["in","Einzahlungen",a.filter(a=>a.kind!=="start").length+q.filter(q=>q.type==="in").length,4],["out","Auszahlungen",q.filter(q=>q.type==="out").length,5]])if(count)add(key+"-"+p.id,title+" · "+p.name,count+" unvollständige"+(count===1?"r Eintrag":" Einträge")+" – Betrag und Zeitraum prüfen oder entfernen.",p.id,step);
+ }
+ if(!Number.isFinite(plan.rate)||plan.rate<0||plan.rate>20)add("rate","Jährliche Rendite eingeben","Auch 0 % ist möglich.",null,null,"rate");
+ if(!Number.isInteger(plan.horizon)||plan.horizon<year(start)||plan.horizon>2150||minimumHorizon(plan)!==null)add("horizon","Berechnungsende festlegen",goal&&Number.isInteger(g.end)?"Mindestens bis "+year(g.end)+" rechnen.":"Wähle das letzte Berechnungsjahr.",null,null,"horizon");
+ const avdErrors=projection?.result?.avd?.errors??[];
+ if(avdErrors.length)for(const p of ps.filter(p=>p.avd?.enabled)){
+  const own=avdErrors.filter(msg=>msg.startsWith(p.name+":"));if(own.length||!avdErrors.some(msg=>ps.some(x=>msg.startsWith(x.name+":"))))add("avd-"+p.id,"Altersvorsorgedepot · "+p.name,own.length?own.join(" · "):"Förder- und Vertragsangaben prüfen.",p.id,6);
+ }
+ return tasks;
+}
+function taskButton(t,label="Bearbeiten"){
+ return '<button type="button" class="secondary" data-fix-task="'+esc(t.key)+'">'+esc(label)+'</button>';
+}
+function renderPlanningGuide(projection){
+ const box=$("planningGuide");if(!box)return;
+ const tasks=planningTasks(state,projection);
+ box.hidden=!tasks.length;if(box.hidden){box.innerHTML="";return}
+ box.innerHTML='<div class="section-title"><div><h2>Deine nächsten Schritte</h2><p class="input-note">'+tasks.length+' offene '+(tasks.length===1?"Angabe":"Angaben")+' · unvollständige Bausteine werden nicht berücksichtigt.</p></div></div><ul class="task-list">'+tasks.map(t=>'<li><div><strong>'+esc(t.title)+'</strong><p>'+esc(t.detail)+'</p></div>'+taskButton(t)+'</li>').join("")+'</ul>';
+}
+function focusWizard(scope){
+ const h=document.querySelector('#'+(scope==="start"?"startWizard":"partyWizard")+' .form-heading h2');
+ if(h){h.focus({preventScroll:true});h.scrollIntoView({block:"start",behavior:"instant"})}
+}
+function openPlanningTask(t){
+ if(!t){navigate("display");return}
+ if(!state.mode){navigate("start");return}
+ if(t.field){
+  navigate("display");const input=$({rate:"rateExact",horizon:"horizon"}[t.field]);input?.focus();return
+ }
+ const extra=t.party!=null&&t.party!==mainParty()?.id;
+ if(extra){currentExtra=t.party;extraStep=t.step??0;navigate("parties");focusWizard("extra")}
+ else{startStep=t.step??0;navigate("start");focusWizard("start")}
+}
 function hasIncomplete(){
- const ids=new Set(activeParties(state).map(p=>p.id));return state.assets.some(a=>ids.has(a.party)&&(!Number.isInteger(a.date)||a.date<planStart(state)-1||!Number.isFinite(a.amount)))||state.phases.some(a=>ids.has(a.party)&&(!valid(a,state)||!Number.isFinite(a.amount)));
+ const ids=new Set(activeParties(state).map(p=>p.id));return state.assets.some(a=>ids.has(a.party)&&(!Number.isInteger(a.date)||a.date<planStart(state)-1||!validCashAmount(a.amount)||a.date>MAX))||state.phases.some(a=>ids.has(a.party)&&(!valid(a,state)||!validCashAmount(a.amount)));
 }
 function renderAvd(result){
  const box=$("avdResults"),a=result?.avd;
@@ -461,18 +554,58 @@ function renderAvd(result){
  [...a.errors,...a.warnings].map(v=>'<div class="status warn">'+esc(v)+'</div>').join("")+
  (a.errors.length?'<p class="input-note">AVD-Modell bis zur Korrektur aus der Gesamtrechnung ausgeschlossen.</p>':'<div class="summary-grid">'+a.accounts.map(c=>'<div class="summary-card"><h3>'+esc(c.name)+'</h3><dl>'+[["Eigenbeiträge",c.own],["Grundzulage (Anspruch)",c.base],["Kinderzulage (Anspruch)",c.child],["Einsteigerbonus (Anspruch)",c.bonus],["Zusätzliches Steuerplus (Anspruch)",c.earnedRefund],["Zulagen gutgeschrieben",c.grant],["Steuerplus erhalten",c.refund],["Wertzuwachs",c.growth],["Kosten",c.fees],["Kapital zum Rentenbeginn",c.payoutStart],["Erste monatliche Bruttoauszahlung",c.firstRegular],["Bruttoauszahlungen gesamt",c.payout],["AVD-Restkapital",c.balance]].map(([l,v])=>'<div><dt>'+l+'</dt><dd>'+money(v)+'</dd></div>').join("")+'</dl></div>').join("")+'</div>');
 }
+// A recommendation is an alternative, not a prefilled or recurring automatic
+// decision. Always append it to an independent copy; never change the active plan.
+function goalSuggestionPlan(plan,kind,g=calculateGoal(plan)){
+ if(plan.mode!=="goal"||g.errors.length||!["capital","savings"].includes(kind))return null;
+ const amount=kind==="capital"?g.capitalExtra:g.savingsExtra,main=plan.parties[0];
+ if(!validCashAmount(amount)||amount<=0||!main)return null;
+ const copy=clonePlan(plan);
+ if(kind==="capital")copy.assets.push({id:nextId(copy.assets),party:main.id,kind:"deposit",name:"Zusatzkapital zur Wunschrente",amount,date:g.start,dateLinks:{date:"retirement:0"}});
+ else copy.phases.push({id:nextId(copy.phases),party:main.id,type:"in",once:false,start:planStart(plan),end:g.start-1,amount,dateLinks:{end:"retirement:-1"}});
+ // Re-run the actual production model using the new contribution. Refuse a
+ // recommendation if the stored row cannot be represented or still leaves the gap.
+ if(copy.assets.length>500||copy.phases.length>500)return null;
+ const check=calculateGoal(copy,{skipMinimum:true});
+ return !check.errors.length&&check.covered?copy:null;
+}
+function applyGoalSuggestion(kind){
+ const fail=msg=>{if(typeof document!=="undefined"&&$("goalSuggestionStatus"))$("goalSuggestionStatus").textContent=msg;return false};
+ if(workspace.scenarios.length>=30)return fail("Maximal 30 Szenarien möglich. Bitte einen Platz freigeben.");
+ const {goal}=planProjection(state),plan=goal&&goalSuggestionPlan(state,kind,goal);
+ if(!plan)return fail("Vorschlag konnte nicht sicher übernommen werden. Bitte Zahlungsströme und Berechnungsannahmen prüfen.");
+ const label=kind==="capital"?"Zusatzkapital":"Zusatzsparrate",source=workspace.active,name=workspace.scenarios.find(s=>s.id===source).name;
+ addScenario((name.slice(0,100-label.length-3)+" · "+label),plan);
+ goalCopyNotice={source,copy:workspace.active,label};
+ // Keep the new scenario's result visible; source scenario remains intact.
+ if(typeof document!=="undefined")navigate("display");return true;
+}
+function goalSuggestionActions(g){
+ if(g.covered)return "";
+ if(workspace.scenarios.length>=30)return '<p class="input-note">Für eine neue Vergleichsplanung bitte zuerst einen Szenarioplatz freigeben (max. 30). <button class="text-button" data-tab="scenarios">Zu Szenarien</button></p>';
+ const groups=[
+  ["savings",g.savingsExtra,"Zusätzliche Sparrate","pro Monat bis "+fmtFullMonth(g.start-1),"Zusatzsparrate testen"],
+  ["capital",g.capitalExtra,"Zusätzliches Kapital","einmalig im "+fmtFullMonth(g.start),"Zusatzkapital testen"]
+ ].filter(([,v])=>validCashAmount(v)&&v>0);
+ return groups.length?'<div class="goal-suggestion-actions"><h3>So lässt sich die Lücke im Modell schließen</h3><div class="recommendation-grid">'+groups.map(([kind,value,title,when,label])=>'<section class="recommendation-card"><div><h4>'+title+'</h4><strong>'+exactMoney(value)+'</strong><p>'+esc(when)+'</p></div><button class="primary" data-goal-suggestion="'+kind+'">'+label+'</button></section>').join("")+'</div><p class="input-note">Die Beträge sind Alternativen, nicht zu addieren. Jeder Test erstellt eine unabhängige Szenariokopie mit genau einem neuen Zahlungsstrom. Betrag ist fest; der übernommene Rententermin bleibt verknüpft. Deine ursprüngliche Planung bleibt unverändert.</p><p id="goalSuggestionStatus" role="status" class="input-note"></p></div>':'<p class="status warn">Kein sicher übernehmbarer zusätzlicher Betrag im Modellbereich ermittelt.</p>';
+}
 function renderGoal(g){
  const box=$("goalResults");box.hidden=!isGoal();if(box.hidden){box.innerHTML="";return}
- const heading='<div class="section-title"><div><h2>Wunschrente · gemeinsame Bruttoversorgung</h2><p>Nominale Monatswerte vor Steuern und Abgaben</p></div><button class="text-button" data-tab="start">Eingaben bearbeiten</button></div>';
- if(!g||g.errors.length){box.innerHTML=heading+'<div class="status warn">'+esc(g?.errors.join(" · ")??"Bitte Wunschrente und Berechnungsannahmen ergänzen.")+'</div><p class="input-note">Bis zur vollständigen Eingabe zeigt die Vermögensgrafik nur bereits erfasste Zahlungsströme, keine Zielentnahmen.</p>';return}
- const first=g.rows[0],fmt=v=>v===null?"Nicht ermittelbar":money(v);
- const maxGap=Math.max(...g.rows.map(r=>r.privateGap));
- const metrics=[["Wunschrente pro Monat",state.goal.amount],["Bestehende Bruttorenten im ersten Zielmonat",first.pension],["Laufende AVD-Auszahlung im ersten Zielmonat",first.avdRegular],["Max. monatliche rechnerische Lücke nach Renten und AVD",maxGap],["Freies Kapital vor erster Zielentnahme",g.capitalAvailable],["Erforderliches freies Kapital vor erster Zielentnahme",g.requiredCapital],["Zusätzliches Kapital zum Zielbeginn",g.capitalExtra],["Oder: zusätzliche monatliche Sparrate bis vor Rentenbeginn",g.savingsExtra]];
+ const heading='<div class="section-title"><div><h2>Deine Wunschrente</h2><p>Gemeinsame monatliche Bruttoversorgung · nominal</p></div><button class="text-button" data-goal-edit="1">Ziel bearbeiten</button></div>';
+ if(!g||g.errors.length){box.innerHTML=heading+'<div class="status warn"><strong>Zielrechnung noch nicht vollständig</strong><details><summary>Alle Rechenhinweise anzeigen</summary><ul class="goal-error-list">'+(g?.errors??["Bitte Wunschrente und Berechnungsannahmen ergänzen."]).map(e=>'<li>'+esc(e)+'</li>').join("")+'</ul></details></div><p class="input-note">Nutze die nächsten Schritte oben. Die Vermögensgrafik zeigt vorerst nur bereits erfasste Zahlungsströme, keine Zielentnahmen.</p>';return}
+ const first=g.rows[0],fmt=v=>v===null?"Nicht ermittelbar":money(v),maxGap=Math.max(...g.rows.map(r=>r.privateGap));
+ const metrics=[["Wunschrente",state.goal.amount],["Bestehende Bruttorenten im ersten Zielmonat",first.pension],["Laufendes AVD im ersten Zielmonat",first.avdRegular],["Max. monatliche rechnerische Lücke nach Renten und AVD",maxGap]];
  box.innerHTML=heading+'<p class="input-note">'+esc(fmtFullMonth(g.start))+' bis '+esc(fmtFullMonth(g.end))+' · '+g.rows.length+' Monate</p>'+
- '<div class="status '+(g.covered?"":"warn")+'"><strong>'+(g.covered?"Ziel im gewählten Modell finanzierbar":"Finanzierungslücke im gewählten Modell")+'</strong><br>'+(g.covered?"Die Zielentnahmen und zusätzlich geplanten Entnahmen sind während des Zielzeitraums finanzierbar (keine Garantie).":"Nicht finanzierte Zielentnahmen gesamt: "+exactMoney(g.targetMissing)+" · Fehlbetrag einschließlich zusätzlicher Entnahmen: "+exactMoney(g.missing)+".")+'</div><div class="summary-grid">'+metrics.map(([label,value])=>'<div class="summary-card"><small>'+label+'</small><strong>'+fmt(value)+'</strong></div>').join("")+'</div>'+
+ '<div class="status '+(g.covered?"":"warn")+'"><strong>'+(g.covered?"Ziel im gewählten Modell finanzierbar":"Finanzierungslücke im gewählten Modell")+'</strong><br>'+(g.covered?"Die Zielentnahmen und zusätzlich geplanten Entnahmen sind während des Zielzeitraums finanzierbar (keine Garantie).":"Nicht finanzierte Zielentnahmen gesamt: "+exactMoney(g.targetMissing)+" · Fehlbetrag einschließlich zusätzlicher Entnahmen: "+exactMoney(g.missing)+".")+'</div><div class="goal-overview">'+metrics.map(([label,value])=>'<div class="goal-stat"><small>'+label+'</small><strong>'+fmt(value)+'</strong></div>').join("")+'</div>'+
  (g.priorShortfall!==null?'<div class="status warn">Schon vor Zielbeginn besteht eine Unterdeckung (ab '+esc(fmtFullMonth(g.priorShortfall))+'). Diese wird durch eine Kapitalzahlung erst zum Renteneintritt nicht rückwirkend behoben.</div>':'')+
- '<p class="input-note">AVD-Auszahlungen (auch einmalige Kapitalauszahlungen) fließen genau einmal ins freie Kapital. Externe Renten decken einen Teil der Wunschrente, fließen aber nicht in das Depot. Weitere Entnahmen werden zusätzlich berücksichtigt. Die zwei Mehrbedarfe sind Alternativen, nicht zu addieren; die Zusatz-Sparrate beginnt im ersten Modellmonat und endet vor dem Rentenbeginn. Nicht automatisch in die Planung übernommen. Ein rechnerisches Ergebnis unter Annahmen ist keine Garantie.</p>'+
- '<p class="input-note">Übersicht auf volle 100 € abgerundet. Berechnete Mindestbeträge (centgenau, nicht abrunden beim Sparen): zusätzliches Kapital '+(g.capitalExtra===null?"nicht ermittelbar":exactMoney(g.capitalExtra))+' · zusätzliche Monatsrate '+(g.savingsExtra===null?"nicht ermittelbar":exactMoney(g.savingsExtra))+'. Die Grafik und Jahresübersicht enthalten Zielentnahmen, aber noch keine zusätzliche Sparrate oder Kapitalzahlung.</p>';
+ goalSuggestionActions(g)+
+ '<details class="goal-details"><summary>Rechenweg und weitere Kennzahlen</summary><dl>'+[["Freies Kapital vor erster Zielentnahme",money(g.capitalAvailable)],["Erforderliches freies Kapital vor erster Zielentnahme",fmt(g.requiredCapital)],["Zusätzliches Kapital zum Zielbeginn",g.capitalExtra===null?"Nicht ermittelbar":exactMoney(g.capitalExtra)],["Zusätzliche monatliche Sparrate",g.savingsExtra===null?"Nicht ermittelbar":exactMoney(g.savingsExtra)]].map(([l,v])=>'<div><dt>'+l+'</dt><dd>'+v+'</dd></div>').join("")+'</dl><p class="input-note">AVD-Auszahlungen erhöhen das freie Kapital genau einmal. Externe Renten decken einen Teil der Wunschrente, fließen aber nicht in das Depot. Zusätzliche manuelle Entnahmen sind enthalten. Die Zusatzsparrate beginnt im ersten Modellmonat und endet vor dem Rentenbeginn. Die Übersicht ist auf volle 100 € abgerundet, die erforderlichen Zusatzbeträge sind centgenau. Die Grafik enthält erfasste Zahlungsströme und Zielentnahmen, nicht den bloß vorgeschlagenen Mehrbedarf. Keine Finanzierungsgarantie.</p></details>';
+}
+function renderGoalCopyNotice(){
+ const box=$("goalCopyNotice");if(!box)return;
+ const n=goalCopyNotice,source=n&&workspace.scenarios.find(s=>s.id===n.source);
+ box.hidden=!n||n.copy!==workspace.active||!source;if(box.hidden){box.innerHTML="";return}
+ box.innerHTML='<strong>Du bearbeitest jetzt eine Vergleichskopie.</strong><p>Deine ursprüngliche Planung „'+esc(source.name)+'“ bleibt erhalten.</p><div class="action-row"><button class="secondary" data-return-scenario="'+source.id+'">Zur ursprünglichen Planung</button><button class="text-button" data-tab="scenarios">Szenarien vergleichen</button></div>';
 }
 function renderPurchasingPower(r,g){
  const box=$("purchasingPower");
@@ -501,12 +634,25 @@ function updateSensitivity(el){
  const value=el.value;
  if(el.validity?.badInput||(value!==""&&!validSensitivityRate(Number(value)))){el.reportValidity();el.value=state.sensitivity[key]??"";return}
  state.sensitivity[key]=value===""?null:Number(value);
- save();renderSensitivity(null,null);
+ save();const p=planProjection(state);renderSensitivity(p.result,p.goal);
+}
+const projectionCache=new WeakMap();
+function planProjection(plan){
+ const key=JSON.stringify(plan),old=projectionCache.get(plan);
+ if(old?.key===key)return old.value;
+ const ready=Number.isFinite(plan.rate)&&plan.rate>=0&&plan.rate<=20&&Number.isInteger(plan.horizon)&&plan.horizon>=year(planStart(plan))&&plan.horizon<=2150&&activeParties(plan).length>0;
+ const goal=plan.mode==="goal"?calculateGoal(plan):null;
+ const r=ready?(goal&&!goal.errors.length?goal.base:calculate(plan)):null;
+ if(r)r.goalIncomplete=!!goal?.errors.length;
+ const value={ready,goal,result:r};projectionCache.set(plan,{key,value});return value;
 }
 function renderResults(){
+ // Save every edit, but calculate charts only once their page is needed.
+ if(tab==="scenarios"){result=null;save();renderScenarios();return}
+ if(tab!=="display"&&tab!=="annual"){result=null;save();return}
  renderSummary();
- const goal=isGoal()?calculateGoal(state):null;renderGoal(goal);
- const ready=Number.isFinite(state.rate)&&Number.isInteger(state.horizon)&&state.horizon>=year(planStart(state))&&state.horizon<=2150&&activeParties(state).length>0;
+ const projection=planProjection(state),{ready,goal}=projection;renderGoal(goal);renderPlanningGuide(projection);renderGoalCopyNotice();
+ for(const el of document.querySelectorAll("[data-horizon-suggestion]"))el.innerHTML=horizonQuickMarkup(state);
  $("csv").disabled=!ready;
  $("annualEmpty").hidden=ready;
  $("annualNotice").hidden=!ready||!hasIncomplete();$("annualNotice").textContent="Unvollständige oder ungültige Einträge werden noch nicht berücksichtigt.";
@@ -519,7 +665,7 @@ function renderResults(){
   for(const id of ["chart","timeline","balance"])$(id).innerHTML='<p class="empty-state">'+message+'</p>';
   $("annualEmpty").innerHTML=message+' <button class="text-button" data-tab="display">Zur Anzeige</button>';
  }else{
-  result=goal&&!goal.errors.length?goal.base:calculate(state);result.goalIncomplete=!!goal?.errors.length;renderAvd(result);renderPurchasingPower(result,goal);const annualNotes=[];if(hasIncomplete())annualNotes.push("Unvollständige Einträge wurden nicht berücksichtigt.");if(result.avd.errors.length)annualNotes.push("AVD ausgeschlossen: "+result.avd.errors.join(" · "));if(goal)annualNotes.push(goal.errors.length?"Wunschrente wegen fehlender Eingaben nicht enthalten.":"Wunschrenten-Zielentnahmen enthalten; zusätzliche Sparrate oder Kapitalzahlung noch nicht übernommen.");$("annualNotice").hidden=!annualNotes.length;$("annualNotice").textContent=annualNotes.join(" · ");const {start,oneOff,totalOut,b,end}=result;
+  result=projection.result;renderAvd(result);renderPurchasingPower(result,goal);const annualNotes=[];if(hasIncomplete())annualNotes.push("Unvollständige Einträge wurden nicht berücksichtigt.");if(result.avd.errors.length)annualNotes.push("AVD ausgeschlossen: "+result.avd.errors.join(" · "));if(goal)annualNotes.push(goal.errors.length?"Wunschrente wegen fehlender Eingaben nicht enthalten.":"Wunschrenten-Zielentnahmen und erfasste Zahlungsströme enthalten; bloße Vorschläge nicht berücksichtigt.");$("annualNotice").hidden=!annualNotes.length;$("annualNotice").textContent=annualNotes.join(" · ");const {start,oneOff,totalOut,b,end}=result;
   $("metrics").innerHTML=[["Startkapital "+baseLabel(state),money(start)],["Zusätzliche Einmalanlagen",money(oneOff)],["Auszahlungen gesamt",money(totalOut)],["Restkapital Ende "+end,money(b)]].map(([l,v],i)=>'<div class="metric '+(i===3?"primary":"")+'"><small>'+l+'</small><strong>'+v+'</strong></div>').join("");
   renderCharts();
   if(goal?.errors.length)$("status").insertAdjacentHTML("afterbegin",'<div class="status warn">Zielentnahmen noch nicht berechnet.</div>');
@@ -550,8 +696,8 @@ function targetParty(d,create=false){return d.party?find(state.parties,d.party):
 function updatePartyInput(el){
  const d=el.dataset,p=targetParty(d,true);if(!p)return;
  if(d.partyField==="name"){p.name=el.value;for(const label of document.querySelectorAll('[data-party-label="'+p.id+'"]'))label.textContent=p.name||"Neue Partei";}
- else if(d.partyField==="pensionGross"){p.pensionGross=el.value===""||!Number.isFinite(Number(el.value))||Number(el.value)<0?null:roundCent(el.value)}
- else {const n=Number(el.value);p[d.partyField]=el.value===""||!Number.isFinite(n)||n<Number(el.min)||n>Number(el.max)?null:Math.trunc(n);if(d.partyField==="age")p.ageRef=ageYear();}
+ else if(d.partyField==="pensionGross"){p.pensionGross=draftMoney(el.value)}
+ else {p[d.partyField]=draftNumber(el.value,Number(el.min),Number(el.max),true);if(d.partyField==="age")p.ageRef=ageYear();}
  recomputeLinkedDates(state);
  for(const label of document.querySelectorAll("[data-computed]")){if(label.dataset.party===String(p.id)||label.dataset.computed===d.scope)label.textContent=retirementText(p)}
  for(const b of document.querySelectorAll('.step-button[data-scope="'+d.scope+'"]'))if(Number(b.dataset.step)>0)b.disabled=!p.name.trim();
@@ -564,6 +710,7 @@ function addRecord(d){
  if(list==="assets")state.assets.push({id,party:p.id,kind,name:"",date:kind==="start"?planStart(state)-1:null,amount:null});
  else state.phases.push({id,party:p.id,type:kind==="in"?"in":"out",once:kind==="payout",start:null,end:null,amount:null});
  renderAll();
+ if(typeof document!=="undefined"){const fields=Array.from(document.querySelectorAll('[data-list="'+list+'"][data-row="'+id+'"][data-row-field="amount"]'));fields.find(el=>el.getClientRects().length&&!el.closest("[inert]"))?.focus()}
 }
 function updateRowInfo(q){for(const node of document.querySelectorAll('[data-row-info="'+q.id+'"]'))node.textContent=valid(q,state)&&Number.isFinite(q.amount)?(q.end-q.start+1)+" Monate · "+money((q.end-q.start+1)*q.amount)+" geplant":Number.isInteger(q.start)&&Number.isInteger(q.end)&&q.start>q.end?"Start liegt nach Ende – bitte Zeitraum korrigieren.":""}
 function updateDate(el){
@@ -572,9 +719,10 @@ function updateDate(el){
  q[k]=q[yk]===null||q[mk]===null?null:q[yk]*12+q[mk];setDateLink(q,k,null);recomputeLinkedDates(state);if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth;}
  if(d.list==="phases")updateRowInfo(q);renderResults();
 }
-function setStep(scope,step){const steps=wizardSteps(scope);step=Math.max(steps[0],Math.min(steps.at(-1),step));if(scope==="start")startStep=step;else extraStep=step;renderWizards();renderDrawer();renderResults()}
+function setStep(scope,step){const steps=wizardSteps(scope);step=Math.max(steps[0],Math.min(steps.at(-1),step));if(scope==="start")startStep=step;else extraStep=step;renderWizards();renderDrawer();renderResults();if(typeof document!=="undefined")focusWizard(scope)}
 function allowStep(scope,to){if(scope==="start"&&isGoal()&&to>=0&&!(Number.isFinite(state.goal?.amount)&&state.goal.amount>0)){const field=document.querySelector('#startWizard [data-goal-field="amount"]');if(field){field.setCustomValidity("Bitte eine positive Wunschrente auswählen oder eingeben.");field.reportValidity();field.setCustomValidity("")}return false}const p=partyFor(scope);if(to>0&&!p?.name.trim()){const field=document.querySelector('[data-scope="'+scope+'"][data-party-field="name"]');if(field){field.setCustomValidity("Bitte einen Namen eingeben.");field.reportValidity();field.setCustomValidity("");}return false}return true}
-function exportCSV(){if(!result)return;const {headers,rows}=annualTable(result),quote=v=>'"'+String(v).replace(/"/g,'""')+'"';const lines=[headers,...rows.map(r=>[r[0],...r.slice(1).map(v=>Number(v).toFixed(2).replace(".",","))])];const blob=new Blob(["\ufeff"+lines.map(r=>r.map(quote).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="familienrente-flex-jahresuebersicht.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function csvSafeHeader(value){const s=String(value);return /^[\s\u200b\ufeff]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s)?"'"+s:s}
+function exportCSV(){if(!result)return;const {headers,rows}=annualTable(result),quote=v=>'"'+String(v).replace(/"/g,'""')+'"';const lines=[headers.map(csvSafeHeader),...rows.map(r=>[r[0],...r.slice(1).map(v=>Number(v).toFixed(2).replace(".",","))])];const blob=new Blob(["\ufeff"+lines.map(r=>r.map(quote).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="familienrente-flex-jahresuebersicht.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 // Use an in-app confirmation instead of native confirm(), which can be blocked in an embedded Site.
 let pendingConfirm=null,priorFocus=null;
 function showConfirm(title,message,action,label="Löschen"){
@@ -617,7 +765,7 @@ function validateImportedPlan(p){
  const fail=msg=>{throw Error(msg)},obj=x=>x!==null&&typeof x==="object"&&!Array.isArray(x),safeID=x=>Number.isSafeInteger(x)&&x>0&&x<1000000000;
  const opt=(x,predicate)=>x==null||predicate(x),month=x=>Number.isInteger(x)&&x>=1900*12&&x<=MAX,amount=x=>typeof x==="number"&&Number.isFinite(x)&&x>=0&&Number.isSafeInteger(Math.round(x*100)),text=x=>typeof x==="string"&&x.length<=1000;
  const integer=x=>Number.isInteger(x)&&x>=0&&x<=2150, flag=x=>typeof x==="boolean";
- const rules=x=>obj(x)&&Object.entries(x).every(([k,v])=>["date","start","end"].includes(k)&&typeof v==="string"&&/^(retirement:(0|-1)|birthday:(18|85|90|95):(0|-1)|duration:(11|59)|horizon)$/.test(v));
+ const rules=x=>obj(x)&&Object.entries(x).every(([k,v])=>["date","start","end"].includes(k)&&typeof v==="string"&&/^(retirement(-estimate)?:(0|-1)|birthday:(18|85|90|95):(0|-1)|duration:(11|59)|horizon)$/.test(v));
  if(!obj(p)||!["parties","assets","phases"].every(k=>Array.isArray(p[k])&&p[k].length<=500))fail("Ungültige Planstruktur.");
  if(!opt(p.baseMonth,x=>Number.isInteger(x)&&x>=START&&x<=MAX)||!opt(p.mode,x=>["forward","goal"].includes(x))||!opt(p.rate,x=>amount(x)&&x<=20)||!opt(p.inflation,validInflation)||!opt(p.horizon,x=>Number.isInteger(x)&&x>=2027&&x<=2150))fail("Ungültige Berechnungsannahmen.");
  if(p.sensitivity!=null&&(!obj(p.sensitivity)||!opt(p.sensitivity.low,validSensitivityRate)||!opt(p.sensitivity.high,validSensitivityRate)))fail("Ungültige Renditebandbreite.");
@@ -632,7 +780,7 @@ function validateImportedPlan(p){
   }
  }
  for(const x of p.assets)if(!ids.has(x.party)||!opt(x.amount,amount)||!opt(x.date,month)||!opt(x.kind,v=>["start","deposit"].includes(v))||!opt(x.name,text)||!opt(x.dateLinks,rules))fail("Ungültiger Kapitalbaustein.");
- for(const x of p.phases)if(!ids.has(x.party)||!["in","out"].includes(x.type)||!opt(x.once,flag)||!opt(x.amount,amount)||!opt(x.start,month)||!opt(x.end,month)||!opt(x.dateLinks,rules))fail("Ungültiger Zahlungsstrom.");
+ for(const x of p.phases)if(!ids.has(x.party)||!["in","out"].includes(x.type)||!opt(x.once,flag)||!opt(x.amount,amount)||!opt(x.start,month)||!opt(x.end,month)||!opt(x.dateLinks,rules)||(x.once&&(x.type!=="out"||x.start!==x.end)))fail("Ungültiger Zahlungsstrom.");
  return migrate(clonePlan(p));
 }
 function readWorkspace(json){
@@ -649,7 +797,7 @@ function importPlans(json){
  const parsed=JSON.parse(json),incoming=Array.isArray(parsed?.parties)&&parsed.version==null?[{name:"Importierte Planung",plan:validateImportedPlan(parsed)}]:readWorkspace(json).scenarios;
  if(workspace.scenarios.length+incoming.length>30)throw Error("Maximal 30 Szenarien. Vor dem Import andere Szenarien exportieren und löschen.");
  // Validate all entries before changing anything.
- for(const x of incoming)workspace.scenarios.push({id:nextId(workspace.scenarios),name:(x.name+" · Import").slice(0,100),plan:x.plan});
+ for(const x of incoming){recomputeLinkedDates(x.plan);workspace.scenarios.push({id:nextId(workspace.scenarios),name:(x.name+" · Import").slice(0,100),plan:x.plan})}
  save();if(typeof document!=="undefined")renderScenarios();return incoming.length;
 }
 function addScenario(name,plan){
@@ -659,7 +807,7 @@ function addScenario(name,plan){
 function switchScenario(id){
  const selected=workspace.scenarios.find(s=>s.id===id);if(!selected)return;
  workspace.scenarios.find(s=>s.id===workspace.active).plan=state;workspace.active=id;state=selected.plan;
- recomputeLinkedDates(state);startStep=state.mode==="goal"&&!state.goal.amount?-1:0;extraStep=0;currentExtra=null;
+ recomputeLinkedDates(state);modeExpanded=false;startStep=state.mode==="goal"&&!state.goal.amount?-1:0;extraStep=0;currentExtra=null;
  if(typeof document!=="undefined"){closeMonthPicker(false);openDrawer(false);updateBasics();renderAll()}else save();
 }
 function duplicateScenario(id){const x=workspace.scenarios.find(s=>s.id===id);if(x)addScenario(x.name+" · Kopie",x.plan)}
@@ -678,9 +826,8 @@ function downloadPlans(){workspace.scenarios.find(s=>s.id===workspace.active).pl
 function scenarioMetrics(plan){
  if(!Number.isFinite(plan.rate)||!Number.isInteger(plan.horizon)||plan.horizon<year(planStart(plan))||!activeParties(plan).length)return null;
  const ids=new Set(activeParties(plan).map(p=>p.id));
- if(plan.assets.some(a=>ids.has(a.party)&&(!Number.isFinite(a.amount)||!Number.isInteger(a.date)||a.date<planStart(plan)-1))||plan.phases.some(a=>ids.has(a.party)&&(!valid(a,plan)||!Number.isFinite(a.amount))))return null;
- const g=plan.mode==="goal"?calculateGoal(plan):null;if(g?.errors.length)return null;
- const r=g?g.base:calculate(plan);if(r.avd.errors.length)return null;
+ if(plan.assets.some(a=>ids.has(a.party)&&(!validCashAmount(a.amount)||!Number.isInteger(a.date)||a.date<planStart(plan)-1||a.date>MAX))||plan.phases.some(a=>ids.has(a.party)&&(!valid(a,plan)||!validCashAmount(a.amount))))return null;
+ const {goal:g,result:r}=planProjection(plan);if(g?.errors.length||!r||r.avd.errors.length)return null;
  return {capital:r.b,realCapital:purchasingPower(r.b,r.monthly.at(-1).date,r.baseMonth,r.inflation),missing:r.missing,savings:g?.savingsExtra??null};
 }
 function renderScenarios(){
@@ -689,7 +836,7 @@ function renderScenarios(){
  $("activeScenario").textContent=workspace.scenarios.find(s=>s.id===workspace.active).name;
  box.innerHTML=workspace.scenarios.map(sc=>{
   const active=sc.id===workspace.active,r=scenarioMetrics(sc.plan),fmt=v=>v==null?"–":money(v);
-  return '<section class="summary-card scenario-card"><label>Szenarioname<input maxlength="100" data-scenario-name="'+sc.id+'" value="'+esc(sc.name)+'"></label><p class="input-note">'+(active?"Aktiv · ":"")+fmtFullMonth(planStart(sc.plan))+' bis '+(sc.plan.horizon??"offen")+' · '+(sc.plan.rate==null?"Rendite offen":sc.plan.rate+" % Rendite")+' · '+(sc.plan.mode==="goal"?"Wunschrente":"Vermögensplanung")+' · '+(validInflation(sc.plan.inflation)?sc.plan.inflation.toLocaleString("de-DE")+" % Inflation":"Inflation offen")+'</p><dl>'+[["Restkapital nominal",r?.capital],...(validInflation(sc.plan.inflation)?[["Restkapital in Euro von "+baseLabel(sc.plan),r?.realCapital]]:[]),["Nicht finanzierte Entnahmen",r?.missing],["Zusatzsparrate mtl. (Wunschrente)",r?.savings]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+fmt(v)+'</dd></div>').join("")+'</dl>'+(!r?'<p class="input-note">Noch nicht vollständig berechenbar.</p>':'')+'<div class="scenario-actions"><button class="primary" data-scenario-switch="'+sc.id+'" '+(active?"disabled":"")+'>Aktivieren</button><button class="secondary" data-scenario-duplicate="'+sc.id+'">Duplizieren</button><button class="danger-outline" data-scenario-delete="'+sc.id+'" '+(workspace.scenarios.length<2?"disabled":"")+'>Löschen</button></div></section>'
+  return '<section class="summary-card scenario-card ' +(active?"active-scenario":"")+'"><label>Szenarioname<input maxlength="100" data-scenario-name="'+sc.id+'" value="'+esc(sc.name)+'"></label><p class="input-note">'+(active?"Aktiv · ":"")+fmtFullMonth(planStart(sc.plan))+' bis '+(sc.plan.horizon??"offen")+' · '+(sc.plan.rate==null?"Rendite offen":sc.plan.rate+" % Rendite")+' · '+(sc.plan.mode==="goal"?"Wunschrente":"Vermögensplanung")+' · '+(validInflation(sc.plan.inflation)?sc.plan.inflation.toLocaleString("de-DE")+" % Inflation":"Inflation offen")+'</p><dl>'+[["Restkapital nominal",r?.capital],...(validInflation(sc.plan.inflation)?[["Restkapital in Euro von "+baseLabel(sc.plan),r?.realCapital]]:[]),["Nicht finanzierte Entnahmen",r?.missing],["Zusatzsparrate mtl. (Wunschrente)",r?.savings]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+fmt(v)+'</dd></div>').join("")+'</dl>'+(!r?'<p class="input-note">Noch nicht vollständig berechenbar.</p>':'')+'<div class="scenario-actions"><button class="primary" data-scenario-switch="'+sc.id+'" '+(active?"disabled":"")+'>Aktivieren</button><button class="secondary" data-open-scenario="'+sc.id+'">Plan bearbeiten</button><button class="secondary" data-scenario-duplicate="'+sc.id+'">Duplizieren</button><button class="danger-outline" data-scenario-delete="'+sc.id+'" '+(workspace.scenarios.length<2?"disabled":"")+'>Löschen</button></div></section>'
  }).join("");
 }
 function init(){
@@ -699,21 +846,30 @@ function init(){
  }else window.addEventListener("resize",()=>{if(result&&tab==="display")renderCapitalChart(result)});
  $("importFile").addEventListener("change",async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;try{if(f.size>5000000)throw Error("Datei ist größer als 5 MB.");const count=importPlans(await f.text());$("scenarioNotice").textContent=count+" Szenario(s) importiert. Vorhandene Pläne bleiben erhalten."}catch(err){$("scenarioNotice").textContent="Import abgelehnt: "+err.message}});
  updateBasics();navigate(location.hash.slice(1)||"start",false);window.addEventListener("popstate",()=>navigate(location.hash.slice(1)||"start",false));window.addEventListener("resize",()=>{if(monthContext)positionMonthPopup()});
- document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(d.goalField==="amount"){updateGoalAmount(el.value===""?null:roundCent(el.value))}else if(d.planField==="rate"||el.id==="rateExact"){updatePlanField("rate",el.value)}else if(d.planField==="inflation"||el.id==="inflationExact"){updatePlanField("inflation",el.value)}else if(d.avdField||d.childField||d.overrideField){updateAvdInput(el)}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?(el.value===""?null:roundCent(el.value)):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
- document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.sensitivity){updateSensitivity(el);return}if(d.scenarioName){const sc=workspace.scenarios.find(x=>x.id===Number(d.scenarioName));if(sc){sc.name=el.value.trim().slice(0,100)||"Unbenannte Planung";save()}return}if(d.goalField==="amount"){el.value=state.goal.amount??""}else if(d.planField==="horizon"||el.id==="horizon"){updatePlanField("horizon",el.value)}else if(d.avdField||d.childField||d.overrideField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact"||d.planField==="rate")el.value=state.rate??"";else if(el.id==="inflationExact"||d.planField==="inflation"){if(el.value!==""&&!validInflation(Number(el.value)))el.reportValidity();el.value=state.inflation??"";}else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
+ document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(d.goalField==="amount"){updateGoalAmount(draftMoney(el.value))}else if(d.planField==="rate"||el.id==="rateExact"){updatePlanField("rate",el.value)}else if(d.planField==="inflation"||el.id==="inflationExact"){updatePlanField("inflation",el.value)}else if(d.avdField||d.childField||d.overrideField){updateAvdInput(el)}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?draftMoney(el.value):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
+ document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.sensitivity){updateSensitivity(el);return}if(d.scenarioName){const sc=workspace.scenarios.find(x=>x.id===Number(d.scenarioName));if(sc){sc.name=el.value.trim().slice(0,100)||"Unbenannte Planung";save()}return}if(d.goalField==="amount"){el.value=state.goal.amount??""}else if(d.planField==="horizon"||el.id==="horizon"){updatePlanField("horizon",el.value)}else if(d.avdField||d.childField||d.overrideField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll();else if(el.type==="number"&&el.value!==""&&!el.checkValidity())el.reportValidity()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact"||d.planField==="rate")el.value=state.rate??"";else if(el.id==="inflationExact"||d.planField==="inflation"){if(el.value!==""&&!validInflation(Number(el.value)))el.reportValidity();el.value=state.inflation??"";}else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
  document.addEventListener("click",e=>{
   if(e.target.id==="monthOverlay"){closeMonthPicker();return}
   const b=e.target.closest("button");if(!b)return;const d=b.dataset;
   if(d.scenarioSwitch){switchScenario(Number(d.scenarioSwitch));return}
   if(d.scenarioDuplicate){duplicateScenario(Number(d.scenarioDuplicate));return}
   if(d.scenarioDelete){requestDeleteScenario(Number(d.scenarioDelete));return}
-  if(b.id==="newScenario"){addScenario("Neue Planung",blank());return}
+  if(b.id==="newScenario"){const previous=workspace.active;addScenario("Neue Planung",blank());if(workspace.active!==previous)navigate("start");return}
   if(b.id==="exportPlans"){downloadPlans();return}
   if(b.id==="importPlans"){ $("importFile").click();return}
   if(b.id==="exportRecovery"){try{downloadJSON(localStorage.getItem(WORKSPACE_KEY)||localStorage.getItem(KEY),"familienrente-rettung.json")}catch{$("scenarioNotice").textContent="Originaldaten sind derzeit nicht lesbar."}return}
   if(b.id==="recoverStorage"){showConfirm("Lokale Speicherung wieder aktivieren?","Nur fortfahren, wenn du die Originaldaten gesichert hast. Die nicht lesbaren Daten im neuen Speicherformat werden durch die aktuelle Planung ersetzt.",()=>{storageWarning="";save();renderScenarios()},"Speicherung aktivieren");return}
-  if(d.mode){if(state.mode!==d.mode){state.mode=d.mode;startStep=isGoal()?-1:0;renderAll()}return}
+  if(d.changeMode){modeExpanded=!modeExpanded;renderWizards();document.querySelector('[data-change-mode]')?.focus();return}
+  if(d.mode){if(state.mode!==d.mode){state.mode=d.mode;startStep=isGoal()?-1:0}modeExpanded=false;renderAll();focusWizard("start");return}
+  if(d.resumePlan){openPlanningTask(planningTasks(state)[0]);return}
+  if(d.fixTask){const task=planningTasks(state,planProjection(state)).find(t=>t.key===d.fixTask);if(task)openPlanningTask(task);return}
+  if(d.goalEdit){startStep=-1;navigate("start");focusWizard("start");return}
+  if(d.editRetirement){openPlanningTask({party:Number(d.editRetirement),step:2});return}
+  if(d.horizonQuick){const y=minimumHorizon(state);if(y===Number(d.horizonQuick)){updatePlanField("horizon",String(y));const visible=Array.from(document.querySelectorAll('[data-plan-field="horizon"],#horizon')).find(x=>x.getClientRects().length);visible?.focus()}return}
+  if(d.returnScenario){switchScenario(Number(d.returnScenario));navigate("display");return}
+  if(d.openScenario){switchScenario(Number(d.openScenario));navigate("start");return}
   if(d.goalAmount){updateGoalAmount(Number(d.goalAmount));return}
+  if(d.goalSuggestion){applyGoalSuggestion(d.goalSuggestion);return}
   if(d.unlinkMonth){unlinkMonth(d.unlinkMonth);return}
   if(d.quickMonth!==undefined){chooseQuickMonth(d);return}
   if(d.regularAge){const p=targetParty(d),r=regularRetirement(p);if(r){p.retireAge=r.years;p.retireMonths=r.months;updateYear(p);renderAll()}return}
@@ -740,7 +896,7 @@ function init(){
   if(d.deleteParty){requestDeleteParty(Number(d.deleteParty));return}
   if(b.id==="cancelConfirm"){closeConfirm();return}
   if(b.id==="acceptConfirm"){const action=pendingConfirm;closeConfirm();if(action)action();return}
-  if(b.id==="reset"){showConfirm("Planung zurücksetzen?","Alle Eingaben des aktiven Szenarios löschen und mit einer leeren Planung beginnen? Andere Szenarien bleiben erhalten.",()=>{state=blank();startStep=extraStep=0;currentExtra=null;updateBasics();openDrawer(false);navigate("start")},"Zurücksetzen");return}
+  if(b.id==="reset"){showConfirm("Planung zurücksetzen?","Alle Eingaben des aktiven Szenarios löschen und mit einer leeren Planung beginnen? Andere Szenarien bleiben erhalten.",()=>{state=blank();modeExpanded=false;goalCopyNotice=null;startStep=extraStep=0;currentExtra=null;updateBasics();openDrawer(false);navigate("start")},"Zurücksetzen");return}
   if(b.id==="csv")exportCSV()
  });
  document.addEventListener("keydown",e=>{

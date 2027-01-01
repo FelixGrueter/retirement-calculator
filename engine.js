@@ -5,12 +5,26 @@ function purchasingPower(amount,date,baseMonth,inflation){
  const real=amount/(1+inflation/100)**((date-baseMonth)/12);
  return Number.isFinite(real)?real:null;
 }
+// Free cash flows are modelled in euros (full floating-point precision), while AVD
+// is an integer-cent ledger. Keep shortage detection absolute, not ratio-based.
+const FREE_EPSILON=1e-7;
+function settleFreeMonth(balance,rate,inflow,planned){
+ const growth=balance*rate,beforeOut=balance+growth+inflow;
+ const shortfall=Math.max(0,planned-beforeOut),missing=shortfall<=FREE_EPSILON?0:shortfall;
+ const paid=missing===0?planned:Math.min(planned,beforeOut);
+ return {growth,beforeOut,planned,paid,missing,free:Math.max(0,beforeOut-paid)};
+}
+function modelParameters(s,options={}){
+ const startMonth=planStart(s),modelRate=validSensitivityRate(options.rateOverride)?options.rateOverride:Math.min(20,num(s.rate));
+ return {startMonth,baseMonth:startMonth-1,end:Math.min(2150,Math.max(year(startMonth),Math.trunc(s.horizon))),modelRate,r:Math.pow(1+modelRate/100,1/12)-1};
+}
+function modelAvd(ps,params,options={}){
+ return options.avdResult??(typeof AVD!=="undefined"?AVD.simulate(ps,params.end,params.modelRate,params.startMonth):{enabled:0,accounts:[],monthly:{},annual:{},errors:[],warnings:[]});
+}
 function calculate(s,options={}){
- const startMonth=planStart(s),baseMonth=startMonth-1;
- const ps=activeParties(s),ids=new Set(ps.map(p=>p.id)),assets=s.assets.filter(a=>ids.has(a.party)&&Number.isFinite(a.amount)&&Number.isInteger(a.date)&&a.date>=baseMonth&&a.date<=MAX),phases=s.phases.filter(q=>ids.has(q.party)&&Number.isFinite(q.amount)&&valid(q,s));
- const modelRate=validSensitivityRate(options.rateOverride)?options.rateOverride:Math.min(20,num(s.rate));
- const end=Math.min(2150,Math.max(year(startMonth),Math.trunc(s.horizon))),r=Math.pow(1+modelRate/100,1/12)-1;
- const avd=options.avdResult??(typeof AVD!=="undefined"?AVD.simulate(ps,end,modelRate,startMonth):{enabled:0,accounts:[],monthly:{},annual:{},errors:[],warnings:[]});
+ const params=modelParameters(s,options),{startMonth,baseMonth,end,r}=params;
+ const ps=activeParties(s),ids=new Set(ps.map(p=>p.id)),assets=s.assets.filter(a=>ids.has(a.party)&&validCashAmount(a.amount)&&Number.isInteger(a.date)&&a.date>=baseMonth&&a.date<=MAX),phases=s.phases.filter(q=>ids.has(q.party)&&validCashAmount(q.amount)&&valid(q,s));
+ const avd=modelAvd(ps,params,options);
  const totals=Object.fromEntries(ps.map(p=>[p.id,{capital:0,savings:0,out:0,missing:0}]));
  const startAssets=assets.filter(a=>a.date===baseMonth);for(const a of startAssets)totals[a.party].capital+=num(a.amount);
  let start=sum(startAssets.map(a=>num(a.amount))),b=start,growth=0,oneOff=0,savings=0,firstShortfall=null;
@@ -19,13 +33,15 @@ function calculate(s,options={}){
  const payoutDates=phases.filter(q=>q.type==="out"&&q.amount>0&&q.start<=(end+1)*12-1).map(q=>q.start);
  const firstPayout=payoutDates.length?Math.min(...payoutDates):null,anniversaries=[];
  for(let y=year(startMonth);y<=end;y++){let yo=0,ys=0,yg=0,pout=empty();for(let m=y===year(startMonth)?mon(startMonth):0;m<12;m++){
-  const t=y*12+m,g=b*r;b+=g;growth+=g;yg+=g;
-  for(const a of assets.filter(a=>a.date===t)){let v=num(a.amount);b+=v;oneOff+=v;yo+=v;totals[a.party].capital+=v}
+  const t=y*12+m;let inflow=0;
+  for(const a of assets.filter(a=>a.date===t)){let v=a.amount;inflow+=v;oneOff+=v;yo+=v;totals[a.party].capital+=v}
   const out=empty();
-  for(const q of phases.filter(q=>active(q,t,s))){let v=num(q.amount);if(q.type==="in"){b+=v;savings+=v;ys+=v;totals[q.party].savings+=v}else if(q.type==="out")out[q.party]+=v}
-  const am=avd.monthly[t];if(am){b+=am.transfer;avdBalance=am.balance;}
-  const beforeOut=b,planned=sum(Object.values(out)),ratio=planned?Math.min(1,b/planned):1;if(ratio<1-1e-10&&firstShortfall===null)firstShortfall=t;
-  for(const p of ps){const v=out[p.id]*ratio;pout[p.id]+=v;totals[p.id].out+=v;totals[p.id].missing+=out[p.id]-v;b-=v}b=Math.max(0,b);monthly.push({date:t,b:b+avdBalance,free:b,avd:avdBalance,beforeOut,planned,paid:planned*ratio,missing:Math.max(0,planned*(1-ratio))});
+  for(const q of phases.filter(q=>active(q,t,s))){let v=q.amount;if(q.type==="in"){inflow+=v;savings+=v;ys+=v;totals[q.party].savings+=v}else if(q.type==="out")out[q.party]+=v}
+  const am=avd.monthly[t];if(am){inflow+=am.transfer;avdBalance=am.balance;}
+  const step=settleFreeMonth(b,r,inflow,sum(Object.values(out))),ratio=step.planned?step.paid/step.planned:1;
+  growth+=step.growth;yg+=step.growth;if(step.missing>0&&firstShortfall===null)firstShortfall=t;
+  for(const p of ps){const v=out[p.id]*ratio;pout[p.id]+=v;totals[p.id].out+=v;totals[p.id].missing+=out[p.id]-v}
+  b=step.free;monthly.push({date:t,b:b+avdBalance,free:b,avd:avdBalance,inflow,beforeOut:step.beforeOut,planned:step.planned,paid:step.paid,missing:step.missing});
   if(firstPayout!==null&&t>=firstPayout&&(t-firstPayout)%12===0)anniversaries.push({date:t,b:b+avdBalance});
  }annual.push({year:y,date:y*12+11,b:b+avdBalance,free:b,avd:avd.annual[y],oneOff:yo,savings:ys,out:pout,growth:yg})}
  return {ps,end,start,startMonth,baseMonth,inflation:validInflation(s.inflation)?s.inflation:null,b:b+avdBalance,free:b,avd,phases,growth,oneOff,savings,totals,totalOut:sum(Object.values(totals).map(t=>t.out)),missing:sum(Object.values(totals).map(t=>t.missing)),firstShortfall,annual,monthly,firstPayout,anniversaries};
@@ -35,7 +51,7 @@ function calculate(s,options={}){
 function calculateGoal(s,options={}){
  const startMonth=planStart(s),baseMonth=startMonth-1;
  const errors=[],ps=activeParties(s),main=s.parties[0],g=s.goal??{},start=main?.retireDate,end=g.end;
- const validMoney=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&Number.isSafeInteger(Math.round(v*100));
+ const validMoney=validCashAmount;
  if(!main||!ps.includes(main))errors.push("Hauptpartei und Name fehlen.");
  if(!validMoney(g.amount)||g.amount<=0)errors.push("Positive monatliche Wunschrente angeben.");
  if(!Number.isInteger(start)||start<startMonth||start>MAX)errors.push("Rentenbeginn der Hauptpartei im Berechnungszeitraum festlegen.");
@@ -50,7 +66,7 @@ function calculateGoal(s,options={}){
  const ids=new Set(ps.map(p=>p.id));
  if(s.assets.some(a=>ids.has(a.party)&&(!Number.isInteger(a.date)||a.date<baseMonth||a.date>MAX||!validMoney(a.amount)))||s.phases.some(q=>ids.has(q.party)&&(!valid(q,s)||!validMoney(q.amount))))errors.push("Unvollständige Kapitalbausteine oder Zahlungsströme ergänzen oder entfernen.");
  if(errors.length)return {errors};
- const initial=calculate(s,options),avd=initial.avd;
+ const params=modelParameters(s,options),avd=modelAvd(ps,params,options);
  if(avd.errors.length)return {errors:["AVD-Angaben korrigieren, bevor die Wunschrente berechnet wird.",...avd.errors]};
  const rows=[],targetPhases=[];
  // AVD distributions are endogenous transfers into the free pot. Deduct ONLY external
@@ -62,22 +78,37 @@ function calculateGoal(s,options={}){
   if(withdrawal>0){const prev=targetPhases.at(-1);if(prev&&prev.end===t-1&&prev.amount===withdrawal)prev.end=t;
    else targetPhases.push({party:main.id,type:"out",start:t,end:t,amount:withdrawal,goalGenerated:true})}
  }
- const modeled={...s,phases:[...s.phases,...targetPhases]},run=(extraAsset,extraPhase)=>calculate({...modeled,assets:extraAsset?[...s.assets,extraAsset]:s.assets,phases:extraPhase?[...modeled.phases,extraPhase]:modeled.phases},{avdResult:avd,rateOverride:options.rateOverride});
- const base=run(),inGoal=m=>m.date>=start&&m.date<=end,covered=r=>r.monthly.every(m=>!inGoal(m)||m.missing<=1e-7);
- const missing=sum(base.monthly.filter(inGoal).map(m=>m.missing));
+ const modeled={...s,phases:[...s.phases,...targetPhases]};
+ const base=calculate(modeled,{avdResult:avd,rateOverride:options.rateOverride}),inGoal=m=>m.date>=start&&m.date<=end;
+ const missing=sum(base.monthly.filter(inGoal).map(m=>m.missing)),covered=missing===0;
  const targetMissing=sum(rows.map((row,i)=>{const m=base.monthly[start-baseMonth+i];return row.withdrawal*(m.planned?m.missing/m.planned:0)}));
+ // Reuse the monthly model's scheduled inflows and demands. Trial contributions
+ // have no effect on AVD entitlements; replay only the free-capital recurrence,
+ // with the same settlement function, without building dozens of full ledgers.
+ function coversContribution(amount,kind){
+  let balance=base.start;
+  for(const m of base.monthly.slice(1)){
+   if(m.date>end)break;
+   const extra=kind==="capital"?m.date===start:kind==="savings"&&m.date<start;
+   const step=settleFreeMonth(balance,params.r,m.inflow+(extra?amount:0),m.planned);
+   if(m.date>=start&&step.missing>0)return false;
+   balance=step.free;
+  }
+  return true;
+ }
  const maxCents=100000000000; // bounded search, 1bn EUR; beyond that report no result
- function minimum(factory){if(covered(base))return 0;let lo=0,hi=10000;
-  while(hi<maxCents&&!covered(factory(hi/100)))hi=Math.min(maxCents,hi*2);
-  if(!covered(factory(hi/100)))return null;
-  while(hi-lo>1){let mid=Math.floor((lo+hi)/2);if(covered(factory(mid/100)))hi=mid;else lo=mid;}
+ function minimum(kind){
+  if(covered)return 0;let lo=0,hi=10000,ok=coversContribution(hi/100,kind);
+  while(hi<maxCents&&!ok){hi=Math.min(maxCents,hi*2);ok=coversContribution(hi/100,kind)}
+  if(!ok)return null;
+  while(hi-lo>1){let mid=Math.floor((lo+hi)/2);if(coversContribution(mid/100,kind))hi=mid;else lo=mid;}
   return hi/100;
  }
- const capitalExtra=options.skipMinimum?null:minimum(amount=>run({party:main.id,date:start,amount},null));
- const savingsExtra=options.skipMinimum?null:covered(base)?0:start<=startMonth?null:minimum(amount=>run(null,{party:main.id,type:"in",start:startMonth,end:start-1,amount}));
+ const capitalExtra=options.skipMinimum?null:minimum("capital");
+ const savingsExtra=options.skipMinimum?null:covered?0:start<=startMonth?null:minimum("savings");
  const capitalAvailable=base.monthly[start-baseMonth].beforeOut,priorShortfall=base.firstShortfall!==null&&base.firstShortfall<start?base.firstShortfall:null;
  return {errors:[],base,start,end,rows,capitalAvailable,capitalExtra,savingsExtra,missing,targetMissing,priorShortfall,
-  requiredCapital:capitalExtra===null?null:capitalAvailable+capitalExtra,covered:covered(base)};
+  requiredCapital:capitalExtra===null?null:capitalAvailable+capitalExtra,covered};
 }
 // Sensitivity compares three constant annual rates without modifying the original plan.
 // AVD accumulation follows the varied rate; the contract's distinct payout rate does not.
@@ -88,7 +119,7 @@ function calculateSensitivity(s,knownResult,knownGoal){
  if(!Number.isFinite(s.rate)||s.rate<0||s.rate>20||!Number.isInteger(s.horizon)||s.horizon<year(planStart(s))||s.horizon>2150||!activeParties(s).length)return {rows:[],error:"Zuerst die Planungsdaten und Berechnungsannahmen vervollständigen."};
  if(low>s.rate||high<s.rate)return {rows:[],error:"Die untere Rendite darf nicht über, die obere nicht unter der Basisrendite liegen."};
  const ids=new Set(activeParties(s).map(p=>p.id));
- const validAmount=v=>Number.isFinite(v)&&v>=0;
+ const validAmount=validCashAmount;
  if(s.assets.some(a=>ids.has(a.party)&&(!validAmount(a.amount)||!Number.isInteger(a.date)||a.date<planStart(s)-1||a.date>MAX))||s.phases.some(q=>ids.has(q.party)&&(!validAmount(q.amount)||!valid(q,s))))return {rows:[],error:"Unvollständige Kapitalbausteine oder Zahlungsströme ergänzen."};
  const rows=[];
  for(const [kind,rate] of [["lower",low],["base",s.rate],["upper",high]]){

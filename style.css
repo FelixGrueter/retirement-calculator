@@ -53,3 +53,65 @@ label.avd-check{flex-direction:row}.avd-check input{height:18px;width:18px!impor
 
 /* Optional sensitivity analysis, distinct from the original projection. */
 .sensitivity-panel{display:grid;gap:12px}.sensitivity-panel .field-grid{max-width:760px}.sensitivity-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));margin-top:0}.sensitivity-card.base{background:#edf8f4;border-color:#a9d1c6}.sensitivity-card small{color:var(--muted)}.sensitivity-card h3{font-size:21px;color:var(--teal);font-variant-numeric:tabular-nums}.sensitivity-card dl div{align-items:flex-start}.sensitivity-card dd{overflow-wrap:anywhere;min-width:0;max-width:60%}.sensitivity-panel .status{margin-top:0}
+
+/* Contextual guidance and progressive navigation – no changes to calculation inputs. */
+.mode-compact{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:14px 18px}
+.mode-compact>div:first-child{display:grid;gap:1px;min-width:0}
+.mode-compact small{font-size:12px;color:var(--muted)}
+.mode-compact strong{font-size:16px;overflow-wrap:anywhere}
+.mode-panel>.input-note{margin-top:12px}
+.action-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.form-heading h2{scroll-margin:110px}
+.form-heading h2:focus{outline:none}
+.planning-guide{border-left:4px solid #ca924b;background:#fffcf6}
+.task-list{list-style:none;padding:0;margin:13px 0 0;display:grid;gap:0}
+.task-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #ede5d7}
+.task-list li>div{min-width:0}.task-list li strong{font-size:14px;overflow-wrap:anywhere}
+.task-list li p{font-size:13px;overflow-wrap:anywhere}
+.task-list li button{flex-shrink:0}
+.horizon-quick:not(:empty){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.horizon-quick:empty{display:none}
+.goal-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px}
+.goal-stat{display:grid;gap:5px;border-bottom:1px solid var(--line);padding:11px 6px}
+.goal-stat small{color:var(--muted);font-size:12px}
+.goal-stat strong{font-size:22px;letter-spacing:-.3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.goal-stat:first-child strong{color:var(--teal)}
+.goal-suggestion-actions{display:grid;gap:10px;margin:12px 0 3px}
+.recommendation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.recommendation-card{background:#edf8f4;border:1px solid #c2ded6;border-radius:12px;padding:17px;display:grid;gap:15px;align-content:space-between}
+.recommendation-card h4{font-size:14px;margin:0 0 5px}
+.recommendation-card strong{display:block;font-size:clamp(23px,3vw,30px);letter-spacing:-.7px;color:#116457;line-height:1.15;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.recommendation-card p{font-size:12px;margin:5px 0}
+.recommendation-card .primary{justify-self:start}
+.goal-error-list{margin:8px 0 0;padding-left:19px;display:grid;gap:4px}
+.goal-details{border:1px solid var(--line);border-radius:8px;padding:12px 15px}
+.goal-details>summary{cursor:pointer;font-size:14px;font-weight:650}
+.goal-details dl{display:grid;gap:7px;margin:14px 0}
+.goal-details dl>div{display:flex;gap:12px;justify-content:space-between;font-size:13px;border-bottom:1px solid var(--line);padding-bottom:7px}
+.goal-details dt{color:var(--muted)}
+.goal-details dd{margin:0;text-align:right;font-weight:650;overflow-wrap:anywhere;min-width:0}
+.copy-notice{display:grid;gap:8px;background:#edf8f4;border-color:#badcd2}
+.copy-notice p{font-size:14px;overflow-wrap:anywhere}
+.scenario-card.active-scenario{border-color:var(--teal);box-shadow:0 0 0 1px var(--teal);background:#f7fcfa}
+.scenario-card .scenario-actions{margin-top:auto}
+.scenario-card .scenario-actions button{flex:1 1 124px}
+#closeDrawer{min-width:42px}
+@media(max-width:850px){.form-heading h2{scroll-margin:18px}}
+@media(max-width:500px){
+ .mode-compact{flex-direction:column;align-items:flex-start}
+ .mode-compact .action-row{width:100%;justify-content:space-between}
+ .task-list li{align-items:flex-start;flex-direction:column;gap:7px}
+ .task-list li button{align-self:flex-end}
+ .goal-overview{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .goal-stat{padding:9px 3px}
+ .goal-stat strong{font-size:19px}
+ .recommendation-card .primary{justify-self:stretch}
+ .drawer-toggle{min-width:42px}
+ .date-quick,.small,.text-button{min-height:36px}
+}
+.avd-optional{border:1px solid var(--line);border-radius:8px;background:#fafcfc;padding:10px 12px}
+.avd-optional>summary{cursor:pointer;font-size:14px;font-weight:650}
+.avd-optional-body{display:grid;gap:12px;margin-top:12px}
+.avd-optional-body .group-header{flex-wrap:wrap}
+.goal-results .status details{margin-top:5px}
+.goal-results .status summary{cursor:pointer}

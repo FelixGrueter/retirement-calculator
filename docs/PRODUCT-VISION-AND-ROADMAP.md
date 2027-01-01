@@ -26,6 +26,10 @@ Ein kostenloser, transparenter und datenschutzfreundlicher Altersvorsorge- und V
 | 5 – Nutzungsqualität | Versorgungsübersicht, Kaufkraft und Inflation, verständliche Warnungen, mobile Bedienung, konsistentes Design, Szenariovergleich | Kaufkraftvergleich, Warnungen und responsive Anpassungen umgesetzt; vollständiger visueller/Accessibility-Audit offen, [#9](https://github.com/FelixGrueter/retirement-calculator/issues/9), [#7](https://github.com/FelixGrueter/retirement-calculator/issues/7) |
 | 6 – Fortgeschrittene Planung | Sensitivität, Renditebandbreiten, Monte-Carlo-Simulation, Entnahmestrategien und Risikodarstellung | Deterministischer Renditevergleich umgesetzt; Monte Carlo, Renditepfade und Entnahmestrategien offen, [#6](https://github.com/FelixGrueter/retirement-calculator/issues/6) |
 
+## Qualitätsrunde nach Phase 6
+
+Zwei weitere Agenten-Durchläufe haben Rechenkern/Datenintegrität und Bedienung sequenziell verbessert. Neue Funktionen: kontextbezogene Aufgabenführung, explizite Mindesthorizont-Schnellwahl, exakte Zielrenten-Empfehlungen als unabhängige Szenariokopie, optimierte Rechen- und Eingabevalidierung. 84 automatisierte Tests bestanden. Details: [Qualitätsreview](QUALITY-REVIEW.md).
+
 ## Nächste Ausbaustufe (Vorschlag)
 
 1. Fachreview und verbindliche Referenzfälle zum AVD und deutschen Renten-/Steuermodell.

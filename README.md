@@ -5,6 +5,7 @@ Deutschsprachiger, flexibler Familienrenten- und Vermögensrechner – monatsgen
 **Website:** https://felixgrueter.github.io/retirement-calculator/
 
 ## Funktionen
+- Kontextabhängige Aufgabenliste, direkte Eingabekorrekturen und freiwillige Schnellauswahl; centgenaue Wunschrenten-Vorschläge als unabhängige Szenariokopie testbar.
 - Zwei Einstiege: Vermögensplanung oder nominale monatliche Brutto-Wunschrente mit ergänzendem Kapital- und Sparbedarf.
 - Szenarien duplizieren/vergleichen, versionierte JSON-Sicherung und Import ohne Überschreiben.
 - Optionale Kaufkraftdarstellung und deterministischer Renditevergleich.
@@ -32,4 +33,4 @@ Die Lizenz für eine spätere Open-Source-Veröffentlichung wird nach der techni
 ## Altersvorsorgedepot 2027
 Optional je Partei im letzten Formularschritt und Schnellzugriff. Details, Rechtsstand, Annahmen und Grenzen: [AVD-Modul](docs/AVD-2027.md). Automatisierte Tests: `node --test tests/*.test.cjs`.
 
-[Produktvision und Roadmap](docs/PRODUCT-VISION-AND-ROADMAP.md) · [Umsetzungsprotokoll](docs/IMPLEMENTATION-LOG.md) · [Dauerhafte Entwicklungsregeln](AGENTS.md)
+[Produktvision und Roadmap](docs/PRODUCT-VISION-AND-ROADMAP.md) · [Umsetzungsprotokoll](docs/IMPLEMENTATION-LOG.md) · [Qualitätsreview](docs/QUALITY-REVIEW.md) · [Dauerhafte Entwicklungsregeln](AGENTS.md)
