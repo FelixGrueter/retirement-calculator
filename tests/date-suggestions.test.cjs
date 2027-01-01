@@ -2,6 +2,7 @@ const test=require("node:test"),assert=require("node:assert/strict"),fs=require(
 const ctx=vm.createContext({localStorage:{getItem:()=>null}});
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../app.js"),"utf8"),ctx);
 const run=code=>JSON.parse(JSON.stringify(vm.runInContext(code,ctx)));
+vm.runInContext("state=blank(START)",ctx);
 const m=(year,month)=>year*12+month-1;
 const suggested=(p,kind,key,row={},today=m(2027,1),horizon=null)=>run("dateSuggestions("+[p,kind,key,row,today,horizon].map(JSON.stringify).join(",")+")");
 const map=a=>Object.fromEntries(a.map(({label,date})=>[label,date]));
@@ -48,7 +49,7 @@ test("suggestions do not mutate saved dates and work with one-off flows",()=>{
  assert.equal(suggested(p,"deposit","date",{},m(2027,1))[0].date,m(2027,1));
 });
 test("selection writes correct party, one-off dates synchronized, other plans unchanged",()=>{
- vm.runInContext("state=blank();state.parties=[{id:1,name:'A',birthDate:"+m(1990,2)+",retireAge:67,avd:{},active:true},{id:2,name:'B',birthDate:"+m(2020,3)+",active:true,avd:{}}];state.phases=[{id:1,party:2,start:null,end:null,once:true},{id:2,party:1,start:null,end:null,once:false}];state.assets=[{id:1,party:1,date:null}];",ctx);
+ vm.runInContext("state=blank(START);state.parties=[{id:1,name:'A',birthDate:"+m(1990,2)+",retireAge:67,avd:{},active:true},{id:2,name:'B',birthDate:"+m(2020,3)+",active:true,avd:{}}];state.phases=[{id:1,party:2,start:null,end:null,once:true},{id:2,party:1,start:null,end:null,once:false}];state.assets=[{id:1,party:1,date:null}];",ctx);
  vm.runInContext("setMonthValue({list:'phases',row:'1',date:'start'},"+m(2038,3)+");setMonthValue({party:'2',avdDate:'start'},"+m(2038,3)+");setMonthValue({list:'assets',row:'1',date:'date'},"+m(2027,1)+");",ctx);
  const s=run("state");
  assert.equal(s.phases[0].start,m(2038,3));assert.equal(s.phases[0].end,m(2038,3));assert.equal(s.phases[1].start,null);

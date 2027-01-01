@@ -34,3 +34,22 @@ label.avd-check{flex-direction:row}.avd-check input{height:18px;width:18px!impor
 .drawer .date-quick strong{font-size:11px}
 .date-link-info{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border:1px solid #cfe5df;background:#edf8f4;border-radius:7px;padding:5px 8px;font-size:11px;color:#245e51}
 .date-unlink{border:0;background:transparent;color:var(--teal);font:inherit;font-weight:650;text-decoration:underline;padding:2px;cursor:pointer}
+
+/* Goal-oriented plan uses the same wizard and accessible month controls. */
+.mode-panel{max-width:1070px;margin-bottom:18px}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.mode-choice{display:grid;gap:6px;padding:17px;border:1px solid var(--line);border-radius:10px;background:#fff;text-align:left;color:var(--ink)}.mode-choice strong{font-size:16px}.mode-choice span{font-size:13px;color:var(--muted)}.mode-choice[aria-pressed=true],.mode-choice:hover,.goal-tile.selected,.goal-tile:hover{border-color:var(--teal);background:#e5f4ef}.mode-choice[aria-pressed=true],.goal-tile.selected{box-shadow:inset 0 0 0 1px var(--teal)}.goal-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px}.goal-tile{padding:14px 8px;border-radius:9px;border:1px solid var(--line);background:#fff;text-align:center;color:var(--ink);font-weight:650;font-size:16px}.goal-results{display:grid;gap:10px}.goal-results[hidden]{display:none}.goal-results .summary-grid{margin:0}.goal-results .summary-card small{color:var(--muted)}.goal-results .summary-card strong{font-size:20px;overflow-wrap:anywhere}.goal-drawer .goal-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:500px){.mode-grid{grid-template-columns:1fr}}
+
+/* Independent local planning scenarios */
+.scenarios-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;margin-top:12px}
+.scenario-card{padding:18px}
+.scenario-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#scenarioNotice:not(:empty){padding:10px 0}
+#activeScenario{max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#activeScenario{color:#d8f3ec}
+@media(max-width:500px){#activeScenario{max-width:95px;font-size:12px}.header-actions{gap:7px}}
+
+/* Optional purchasing-power comparison; same units, explicit reference date. */
+.purchasing-power{display:grid;gap:8px}.purchasing-power .summary-grid{margin-top:4px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}.purchasing-power .summary-card{gap:4px}.purchasing-power .summary-card small{color:var(--muted)}.purchasing-power .summary-card strong{font-size:clamp(18px,2vw,24px);color:var(--teal);overflow-wrap:anywhere}.real-legend{display:inline-block;width:17px;border-top:2px dashed #9c641e;flex:none}.capital-tooltip .tooltip-real{font-size:12px;color:#805015;padding-top:5px;border-top:1px solid var(--line);overflow-wrap:anywhere}.display-top .assumptions>p{font-size:12px}.summary-card dd{overflow-wrap:anywhere;min-width:0}.avd-results .summary-card dd{white-space:normal}.paymentline{overflow-wrap:anywhere}.goal-results .section-title{flex-wrap:wrap}.header nav{min-width:0}
+@media(max-width:500px){.header{gap:8px}.header-actions{min-width:0;max-width:100%;margin-left:0;flex-wrap:wrap}.header-actions #activeScenario{max-width:140px}.header nav{padding-bottom:3px}.analysis-layout,.analysis-layout.open{padding-left:16px}.analysis-layout .drawer{--drawer-width:min(360px,calc(100vw - 42px))}.display-top .summary-grid{grid-template-columns:minmax(0,1fr)}.section-title{flex-wrap:wrap}.metrics{gap:8px}.payment-details{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-card dl div{gap:6px}.summary-card dd{max-width:58%}}
+
+/* Optional sensitivity analysis, distinct from the original projection. */
+.sensitivity-panel{display:grid;gap:12px}.sensitivity-panel .field-grid{max-width:760px}.sensitivity-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));margin-top:0}.sensitivity-card.base{background:#edf8f4;border-color:#a9d1c6}.sensitivity-card small{color:var(--muted)}.sensitivity-card h3{font-size:21px;color:var(--teal);font-variant-numeric:tabular-nums}.sensitivity-card dl div{align-items:flex-start}.sensitivity-card dd{overflow-wrap:anywhere;min-width:0;max-width:60%}.sensitivity-panel .status{margin-top:0}

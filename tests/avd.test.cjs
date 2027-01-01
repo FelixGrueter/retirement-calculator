@@ -88,3 +88,72 @@ test("integration: bound AVD doesn't cover free withdrawals until transfer, no d
  const table=vm.runInContext("annualTable(calculate(s))",ctx);for(const row of table.rows)assert.equal(row.length,table.headers.length);
  ctx.s.parties[0].active=false;assert.equal(vm.runInContext("calculate(s).avd.enabled",ctx),0);
 });
+
+test("account-level monthly cashflows split regular payout, lump sum, and transfers without double counting",()=>{
+ const p=party(1,{monthly:100,fee:0,payoutRate:0,lump:30},{birthDate:1962*12,retireDate:2028*12});
+ const q=party(2,{monthly:200,fee:0,payoutRate:0,lump:0},{birthDate:1963*12,retireDate:2029*12});
+ const a=calc([p,q],2050),[x,y]=a.accounts;
+ assert.equal(x.monthly[2028*12].lump,360);
+ assert.equal(x.monthly[2028*12].regular,x.firstRegular);
+ assert.equal(y.monthly[2028*12].payout,0);
+ for(const [t,m] of Object.entries(a.monthly)){
+  assert.equal(euro(m.payout),euro(m.lump)+euro(m.regular));
+  for(const k of ["own","grant","refund","regular","lump","payout","transfer","balance"]){
+   assert.equal(euro(m[k]),euro(x.monthly[t][k])+euro(y.monthly[t][k]),`${t} ${k}`);
+  }
+ }
+ assert.equal(x.payout+x.balance,x.own+x.grant);
+ assert.equal(y.payout+y.balance,y.own+y.grant);
+});
+test("malformed imported AVD and impossible dates cannot create invented payouts or tax relief",()=>{
+ const invalid=[
+  party(1,{taxMode:"joint",taxPartner:1,zve:100000}),
+  party(1,{children:{id:"child",from:2027,to:2028}}),
+  party(1,{children:[null]}),
+  party(1,{start,early:true},{birthDate:2028*12,retireDate:2090*12}),
+  party(1,{start,early:true},{birthDate:2030*12,retireDate:2029*12}),
+ ];
+ for(const p of invalid){const v=AVD.simulate([p],2040,0);assert.ok(v.errors.length);assert.equal(v.accounts.length,0);assert.deepEqual(v.monthly,{})}
+});
+
+test("annual AVD overrides: status changes, income zero, earned grants credit in next year",()=>{
+ const a=calc([party(1,{taxMode:"single",zve:100000,reinvest:true,yearOverrides:[
+  {from:2028,to:2028,status:"none",zve:null},
+  {from:2029,to:2029,status:null,zve:0},
+  {from:2030,to:2031,status:null,zve:100000}
+ ]})],2032);
+ assert.equal(a.annual[2027].earnedRefund,443);
+ assert.equal(a.annual[2028].base,0);assert.equal(a.annual[2028].earnedRefund,0);
+ assert.equal(a.annual[2028].grant,540);assert.equal(a.annual[2028].refund,443);
+ assert.equal(a.annual[2029].own,1800);assert.equal(a.annual[2029].base,540);assert.equal(a.annual[2029].earnedRefund,0);
+ assert.equal(a.annual[2029].grant,0);assert.equal(a.annual[2030].grant,540);
+ assert.equal(a.annual[2030].earnedRefund,443);assert.equal(a.annual[2031].earnedRefund,443);assert.equal(a.annual[2032].earnedRefund,443);
+});
+test("annual direct/indirect changes: grant when annual partner direct, no grant otherwise",()=>{
+ const p=party(1,{partner:2,yearOverrides:[{from:2028,to:2028,status:"indirect"},{from:2029,to:2029,status:"none"}]});
+ const q=party(2,{status:"indirect",partner:1,monthly:10,yearOverrides:[{from:2028,to:2028,status:"direct"}]});
+ const a=calc([p,q],2030);
+ assert.equal(a.annual[2027].base,715);
+ assert.equal(a.annual[2028].base,120);
+ assert.equal(a.annual[2029].base,0);
+ assert.equal(a.annual[2030].base,715);
+ assert.ok(a.warnings.some(w=>w.includes("2029 keine mittelbare Zulage")));
+});
+test("annual joint tax assessment uses each spouse's actual planned year's zvE exactly once",()=>{
+ const p=party(1,{taxMode:"joint",taxPartner:2,zve:100000,yearOverrides:[{from:2028,to:2029,zve:0}]});
+ const q=party(2,{status:"indirect",partner:1,monthly:10,taxMode:"joint",taxPartner:1,zve:50000,yearOverrides:[{from:2029,to:2029,zve:0}]});
+ const a=calc([p,q],2030);
+ for(const [y,z] of [[2027,150000],[2028,50000],[2029,0],[2030,150000]]){
+  assert.equal(euro(a.annual[y].earnedRefund),AVD.taxRefund(z*100,263500,71500,true));
+ }
+ assert.equal(euro(a.accounts[0].earnedRefund+a.accounts[1].earnedRefund),euro(Object.values(a.annual).reduce((s,y)=>s+y.earnedRefund,0)));
+});
+test("annual override ambiguity and invalid calendar years never silently fall back",()=>{
+ const invalid=[
+  [{from:2028,to:2029,status:"direct"},{from:2029,to:2030,zve:0}],
+  [{from:2028,to:2027,status:"none"}],[{from:2026,to:2027,zve:0}],
+  [{from:2027,to:2028,zve:-1}],[{from:2027,to:2028,status:"maybe"}],
+  [{from:null,to:2028,status:"none"}],[{from:2028,to:2029}],[null],{from:2027,to:2028}
+ ];
+ for(const yearOverrides of invalid)assert.ok(AVD.simulate([party(1,{yearOverrides})],2030,0).errors.length,JSON.stringify(yearOverrides));
+});
