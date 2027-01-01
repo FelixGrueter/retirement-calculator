@@ -19,3 +19,16 @@
 @media(max-width:850px){.analysis-layout,.analysis-layout.open{padding-left:22px}.analysis-layout .drawer{width:var(--drawer-width)}.analysis-layout.open .drawer{box-shadow:12px 0 38px #153b4850}.drawer-toggle{width:36px}}@media(prefers-reduced-motion:reduce){.analysis-layout,.analysis-layout .drawer,.drawer-toggle,.drawer-chevron{transition:none!important}}
 .avd-fields{display:grid;gap:14px}.avd-check{display:flex!important;align-items:flex-start;gap:8px;line-height:1.45}.avd-check input{width:auto!important;flex:none;margin-top:3px}.avd-results{margin:16px 0}.avd-results .summary-grid{margin-top:14px}.avd-results .summary-card dl{margin:0}.avd-results .summary-card dd{white-space:nowrap}.avd-results .status{margin:8px 0}.avd-results h3{margin:0 0 10px}
 label.avd-check{flex-direction:row}.avd-check input{height:18px;width:18px!important}.avd-results .summary-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+
+/* Contextual dates: compact, keyboard-accessible choices under each picker. */
+.date-with-suggestions{min-width:0;display:grid;align-content:start;gap:6px}
+.date-suggestions{min-width:0;display:grid;gap:6px;margin-top:3px}
+.date-suggestions:empty{display:none}
+.date-quick-label{font-size:11px;font-weight:650;color:var(--muted)}
+.date-quick-list{display:flex;flex-wrap:wrap;gap:5px}
+.date-quick{display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;background:#f4faf8;color:#275c53;border:1px solid #d5e8e2;border-radius:7px;padding:6px 9px;font:inherit;font-size:12px;line-height:1.3;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.date-quick strong{font-size:12px;font-weight:650;color:#135f54}
+.date-quick:hover,.date-quick.selected{border-color:var(--teal);background:#dff0e9}
+.date-quick.selected{box-shadow:inset 0 0 0 1px var(--teal)}
+.drawer .date-quick{font-size:11px;padding:5px 7px}
+.drawer .date-quick strong{font-size:11px}

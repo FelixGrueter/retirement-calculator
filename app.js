@@ -51,6 +51,79 @@ function updateYear(p){
  if(Number.isInteger(p.birthDate)){p.age=Math.max(0,Math.floor((nowMonth()-p.birthDate)/12));p.ageRef=ageYear();}
  p.retireDate=computeRetirementDate(p);p.year=computeYear(p);
 }
+// Context-aware suggestions; never prefill or silently mutate an existing date.
+function regularRetirement(p){
+ if(!Number.isInteger(p?.birthDate))return null;
+ const y=year(p.birthDate),months=y<1947?780:y<=1958?780+y-1946:y<1964?792+2*(y-1958):804;
+ return {years:Math.floor(months/12),months:months%12,ageDate:p.birthDate+months,start:p.birthDate+months+1};
+}
+function ageMonth(p,a){return Number.isInteger(p?.birthDate)?p.birthDate+a*12:null}
+function suggestedRetirement(p){
+ const chosen=computeRetirementDate(p??{});
+ if(Number.isInteger(chosen))return {date:chosen,approx:false};
+ const regular=regularRetirement(p);return regular?{date:regular.start,approx:true}:null;
+}
+function dateSuggestions(p,kind,key,row={},today=nowMonth(),horizon=null){
+ const current=Math.max(START,today),birth18=ageMonth(p,18),ret=suggestedRetirement(p),r=ret?.date,
+  rlabel=ret?.approx?"Regelrente (geschätzt)":"Rentenbeginn",out=[];
+ const push=(label,date)=>{if(Number.isInteger(date)&&date>=START&&date<=MAX&&!(key==="start"&&Number.isInteger(row.end)&&!row.once&&date>row.end)&&!(key==="end"&&Number.isInteger(row.start)&&date<row.start)&&!out.some(v=>v.date===date))out.push({label,date})};
+ const rel=(label,offset)=>{if(Number.isInteger(r))push(label,r+offset)};
+ if(kind==="retirement"){const reg=regularRetirement(p);if(reg&&reg.start>=1900*12&&reg.start<=MAX)return [{label:"Regulärer Rentenbeginn (vorauss.)",date:reg.start}];return []}
+ if(kind==="avd"){
+  const limit=Number.isInteger(r)?r-1:MAX,add=(label,date)=>{if(Number.isInteger(date)&&date<=limit)push(label,date)};
+  if(Number.isInteger(birth18)&&birth18>=current)add("Ab 18. Geburtstag",birth18);
+  if(!Number.isInteger(birth18)||birth18<=current)add("Ab diesem Monat",current);
+  return out;
+ }
+ if(key==="end"){
+  if(kind==="in"){
+   if(Number.isInteger(birth18))push("Bis vor dem 18. Geburtstag",birth18-1);
+   rel("Bis vor "+rlabel,-1);
+  }else if(kind==="out"){
+   for(const a of [85,90,95])push("Bis zum "+a+". Geburtstag",ageMonth(p,a));
+  }
+  if(Number.isInteger(row.start)){push("12 Monate",row.start+11);push("5 Jahre",row.start+59)}
+  if(Number.isInteger(horizon))push("Bis Berechnungsende",horizon*12+11);
+  return out;
+ }
+ if(kind==="out"||kind==="payout")rel(rlabel,0);
+ if(kind==="in"||kind==="deposit"){
+  if(Number.isInteger(birth18)&&birth18>=current)push("Ab 18. Geburtstag",birth18);
+  push("Ab diesem Monat",current);
+  rel(rlabel,0);
+ }else{
+  if(kind==="payout"||kind==="out")push("Zum 18. Geburtstag",birth18);
+  push("Ab diesem Monat",current);
+ }
+ return out;
+}
+function dateSuggestionBody(p,kind,key,row,scope,id,value){
+ const suggestions=dateSuggestions(p,kind,key,row,nowMonth(),state.horizon);
+ if(!suggestions.length)return "";
+ return '<div class="date-quick-label">Schnellauswahl</div><div class="date-quick-list">'+suggestions.map(({label,date})=>'<button type="button" class="date-quick'+(date===value?' selected':'')+'" data-quick-month="'+date+'" data-month-target="'+esc(id)+'" aria-pressed="'+(date===value)+'"><span>'+esc(label)+'</span><strong>'+esc(fmtFullMonth(date))+'</strong></button>').join("")+'</div>';
+}
+function dateSuggestionBox(p,kind,key,row,scope,id,value,list=""){
+ return '<div class="date-suggestions" data-suggestion-kind="'+kind+'" data-suggestion-key="'+key+'" data-suggestion-party="'+(p?.id??"")+'" data-suggestion-scope="'+esc(scope)+'" data-suggestion-id="'+esc(id)+'" data-suggestion-list="'+list+'" data-suggestion-row="'+(row?.id??"")+'">'+dateSuggestionBody(p,kind,key,row??{},scope,id,value)+'</div>';
+}
+function refreshDateSuggestions(p){
+ for(const el of document.querySelectorAll("[data-suggestion-kind]")){
+  const d=el.dataset,party=find(state.parties,d.suggestionParty);if(p&&party!==p)continue;
+  const row=d.suggestionList?find(state[d.suggestionList],d.suggestionRow):{},kind=d.suggestionKind,key=d.suggestionKey;
+  const value=kind==="retirement"?party?.manualDate:kind==="avd"?party?.avd?.start:row?.[key];
+  el.innerHTML=dateSuggestionBody(party,kind,key,row??{},d.suggestionScope,d.suggestionId,value);
+ }
+}
+function regularAgeQuick(p,scope){
+ const r=regularRetirement(p);if(!r)return '<p class="input-note">Mit dem Geburtsmonat können wir die gesetzliche Regelaltersgrenze vorschlagen.</p>';
+ const age=r.years+" Jahre"+(r.months?" und "+r.months+" Monate":"");
+ return '<div class="date-suggestions"><div class="date-quick-label">Regelaltersgrenze nach Geburtsjahr</div><div class="date-quick-list"><button type="button" class="date-quick" '+scopeAttr(scope,p)+' data-regular-age="1"><span>'+esc(age)+' als Rentenalter übernehmen</span><strong>'+esc(fmtFullMonth(r.ageDate))+'</strong></button></div><p class="input-note">Orientierung nach aktueller deutscher Rechtslage. Der gesetzliche Rentenbeginn liegt meist im Folgemonat; bei Geburt am Monatsersten ggf. im selben Monat. Individuelle Ansprüche und Wartezeiten sind nicht geprüft.</p></div>';
+}
+function avdEndText(p){const a=p.avd?.endAge;return Number.isInteger(a)&&a>=85&&a<=120&&Number.isInteger(p.birthDate)?"Voraussichtliches Auszahlungsende: "+fmtFullMonth(ageMonth(p,a)): ""}
+function avdEndQuick(p,scope){
+ const a=p.avd??{};
+ return '<div class="date-suggestions"><div class="date-quick-label">Auszahlungsende wählen</div><div class="date-quick-list">'+[85,90,95].filter(v=>!Number.isInteger(p.birthDate)||ageMonth(p,v)<=MAX).map(v=>'<button type="button" class="date-quick'+(a.endAge===v?' selected':'')+'" data-avd-end-age="'+v+'" '+scopeAttr(scope,p)+' aria-pressed="'+(a.endAge===v)+'"><span>'+v+' Jahre'+(v===85?' · Mindestalter':'')+'</span>'+(Number.isInteger(p.birthDate)?'<strong>'+esc(fmtFullMonth(ageMonth(p,v)))+'</strong>':'')+'</button>').join("")+'</div></div>';
+}
+
 function ageText(p){
  if(!p)return "–";
  if(Number.isInteger(p.birthDate)){const n=Math.max(0,nowMonth()-p.birthDate),y=Math.floor(n/12),m=n%12;return y+" Jahre"+(m?", "+m+" Monat"+(m===1?"":"e"):"")}
@@ -99,10 +172,7 @@ function closeMonthPicker(restore=true){
  const trigger=monthContext?.trigger;monthContext=null;$("monthOverlay").hidden=true;
  if(trigger){trigger.setAttribute("aria-expanded","false");if(restore&&trigger.isConnected)trigger.focus()}
 }
-function applyMonth(value){
- const c=monthContext;if(!c)return;
- if(value!==null&&(!Number.isInteger(value)||value<c.min||value>c.max))return;
- const d=c.data;
+function setMonthValue(d,value){
  if(d.avdDate){const p=find(state.parties,d.party);if(p?.avd)p.avd[d.avdDate]=value;}else if(d.partyDate){
   const p=targetParty(d,true);if(!p)return;
   p[d.partyDate]=value;
@@ -114,8 +184,19 @@ function applyMonth(value){
   const k=d.date;q[k]=value;q[k+"Year"]=year(value);q[k+"Month"]=mon(value);
   if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth}
  }
- const id=d.monthPicker;closeMonthPicker(false);renderAll();
+}
+function applyMonth(value){
+ const c=monthContext;if(!c)return;
+ if(value!==null&&(!Number.isInteger(value)||value<c.min||value>c.max))return;
+ setMonthValue(c.data,value);
+ const id=c.data.monthPicker;closeMonthPicker(false);renderAll();
  document.querySelector('[data-month-picker="'+id+'"]')?.focus();
+}
+function chooseQuickMonth(d){
+ const trigger=document.querySelector('[data-month-picker="'+d.monthTarget+'"]'),value=Number(d.quickMonth);
+ if(!trigger||!Number.isInteger(value)||value<Number(trigger.dataset.min)||value>Number(trigger.dataset.max))return;
+ setMonthValue(trigger.dataset,value);renderAll();
+ document.querySelector('[data-month-picker="'+d.monthTarget+'"]')?.focus();
 }
 
 function personalFields(p,scope,k){
@@ -124,23 +205,24 @@ function personalFields(p,scope,k){
  if(k===1)return monthField({id:scope+"-birth",label:"Geburtsmonat und Geburtsjahr",value:p?.birthDate,min:1900*12,max:nowMonth(),hint:null,attrs:attrs+' data-party-date="birthDate"'})+
  '<div class="computed"><span>Aktuelles Alter</span><strong>'+esc(ageText(p))+'</strong></div>'+
  '<p class="input-note">Wähle deinen Geburtsmonat und das Geburtsjahr. Ein genauer Geburtstag ist nicht erforderlich.</p>';
- return partyInput(p,scope,"retireAge","Gewünschtes Rentenalter (Jahre)","number",'min="0" max="120" step="1" placeholder="Rentenalter eingeben"')+
+ return regularAgeQuick(p,scope)+partyInput(p,scope,"retireAge","Gewünschtes Rentenalter (Jahre)","number",'min="0" max="120" step="1" placeholder="Rentenalter eingeben"')+
  partyInput(p,scope,"retireMonths","Zusätzliche Monate (optional)","number",'min="0" max="11" step="1" placeholder="Monate eingeben"')+
  '<div class="computed"><span>Voraussichtlicher Renteneintritt</span><strong data-computed="'+scope+'" '+(p?'data-party="'+p.id+'"':'')+'>'+esc(retirementText(p))+'</strong></div>'+
- '<p class="input-note">Rechnerischer Eintritt im Monat, in dem das gewünschte Rentenalter erreicht wird. Keine gesetzliche Rentenberechnung.</p>'+
- monthField({id:scope+"-retirement",label:"Konkreter Rentenmonat (optional, überschreibt Berechnung)",value:p?.manualDate,min:1900*12,max:MAX,hint:p?.manualYear,attrs:attrs+' data-party-date="manualDate"'});
+ '<p class="input-note">Planungsdatum: Monat, in dem das gewünschte Rentenalter erreicht wird. Ein konkreter Rentenmonat hat Vorrang.</p>'+
+ monthField({id:scope+"-retirement",label:"Konkreter Rentenmonat (optional, überschreibt Berechnung)",value:p?.manualDate,min:1900*12,max:MAX,hint:p?.manualYear,attrs:attrs+' data-party-date="manualDate"'})+dateSuggestionBox(p,"retirement","manualDate",{},scope,scope+"-retirement",p?.manualDate);
 }
-function dateField(row,k,label,list,scope){
+function dateField(row,k,label,list,scope,kind){
  const t=row[k],hint=!Number.isInteger(t)&&Number.isInteger(row[k+"Year"])?row[k+"Year"]:null;
- return monthField({id:scope+"-"+list+"-"+row.id+"-"+k,label,value:t,min:START,max:MAX,hint,attrs:'data-list="'+list+'" data-row="'+row.id+'" data-date="'+k+'"'});
+ const id=scope+"-"+list+"-"+row.id+"-"+k,p=find(state.parties,row.party);
+ return '<div class="date-with-suggestions">'+monthField({id,label,value:t,min:START,max:MAX,hint,attrs:'data-list="'+list+'" data-row="'+row.id+'" data-date="'+k+'"'})+dateSuggestionBox(p,kind,k,row,scope,id,t,list)+'</div>';
 }
 function recordHtml(row,i,list,kind,scope){
  const recurring=kind==="in"||kind==="out",start=kind==="start",title=start?"Kapitalbaustein":recurring?"Regelmäßige "+(kind==="in"?"Einzahlung":"Auszahlung"):kind==="deposit"?"Einmalige Einzahlung":"Einmalige Auszahlung";
  let html='<div class="record"><div class="record-top"><strong>'+title+' '+(i+1)+'</strong><button class="icon-button" data-remove-row="'+row.id+'" data-list="'+list+'" aria-label="Eintrag entfernen">×</button></div>';
  if(list==="assets")html+='<label>Bezeichnung (optional)<input type="text" maxlength="100" data-row="'+row.id+'" data-list="assets" data-row-field="name" value="'+val(row.name)+'" placeholder="Bezeichnung"></label>';
  html+='<label>'+(recurring?"Monatlicher Betrag (€)":"Betrag (€)")+'<input type="number" step="0.01" min="0" data-row="'+row.id+'" data-list="'+list+'" data-row-field="amount" value="'+val(row.amount)+'" placeholder="Betrag eingeben"></label>';
- if(recurring)html+='<div class="dates">'+dateField(row,"start","Von",list,scope)+dateField(row,"end","Bis",list,scope)+'</div>';
- else if(!start)html+=dateField(row,list==="assets"?"date":"start","Zeitpunkt",list,scope);
+ if(recurring)html+='<div class="dates">'+dateField(row,"start","Von",list,scope,kind)+dateField(row,"end","Bis (inklusive)",list,scope,kind)+'</div>';
+ else if(!start)html+=dateField(row,list==="assets"?"date":"start","Zeitpunkt",list,scope,kind);
  if(recurring&&valid(row)&&Number.isFinite(row.amount))html+='<p class="phaseinfo" data-row-info="'+row.id+'">'+(row.end-row.start+1)+' Monate · '+money((row.end-row.start+1)*row.amount)+' geplant</p>';
  else if(recurring)html+='<p class="phaseinfo" data-row-info="'+row.id+'"></p>';
  return html+'</div>';
@@ -165,7 +247,7 @@ function avdFields(p,scope="avd"){
  months=FULL_MONTHS.map((m,i)=>[i,m]);
  if(!a.enabled)return '<p class="input-note">Optional: separates steuerlich gefördertes Altersvorsorgedepot ab 2027.</p><button class="primary" data-avd-toggle="'+p.id+'">+ Altersvorsorgedepot hinzufügen</button>';
  return '<div class="avd-fields"><button class="danger-outline" data-avd-toggle="'+p.id+'">AVD deaktivieren</button><p class="input-note">Ein neuer zertifizierter Vertrag je Person. Beträge in Euro und Cent, zusätzliche Sparbeiträge neben dem freien Depot.</p>'+
- monthField({id:scope+"-avd-start-"+p.id,label:"Sparbeginn",value:a.start,min:START,max:MAX,hint:null,attrs:attr+' data-avd-date="start"'})+
+ monthField({id:scope+"-avd-start-"+p.id,label:"Sparbeginn",value:a.start,min:START,max:MAX,hint:null,attrs:attr+' data-avd-date="start"'})+dateSuggestionBox(p,"avd","start",{},scope,scope+"-avd-start-"+p.id,a.start)+'<p class="input-note">Ab 18 ist ein Planungsvorschlag, keine automatische Förderberechtigung. Sparphase bis zum Monat vor Rentenbeginn. <span data-avd-until="'+p.id+'">'+(Number.isInteger(p.retireDate)?'Letzter Sparmonat: '+esc(fmtFullMonth(p.retireDate-1))+'.':'Rentenmonat noch nicht festgelegt.')+'</span></p>'+
  field("monthly","Monatlicher Eigenbeitrag (€)","number",'min="0" max="6840" step="0.01" placeholder="Betrag"')+
  field("extra","Jährlicher Sonderbeitrag (€), optional","number",'min="0" max="6840" step="0.01"')+select("extraMonth","Monat des Sonderbeitrags (ohne Auswahl: Januar)",months)+
  select("status","Förderberechtigung (jährlich gleichbleibend)",[["direct","Unmittelbar berechtigt"],["indirect","Mittelbar berechtigt (Ehe-/Lebenspartner)"],["none","Nicht förderberechtigt"]])+
@@ -180,9 +262,9 @@ function avdFields(p,scope="avd"){
  '<p class="input-note">Bei Zusammenveranlagung jeweils eigenes zvE angeben, nicht zweimal das gemeinsame Einkommen. Steuerentlastung nach Tarif, ohne Soli und Kirchensteuer.</p>'+
  select("creditMonth","Angenommener Zuflussmonat der Förderung im Folgejahr (ohne Auswahl: Juni)",months)+
  field("fee","Jährliche Depotkosten (% des Bestands)","number",'min="0" max="100" step="0.01"')+
- '<h3>Auszahlung</h3><div class="computed"><span>Rentenbeginn</span><strong>'+esc(retirementText(p))+'</strong></div>'+
+ '<h3>Auszahlung</h3><div class="computed"><span>Rentenbeginn</span><strong data-computed="'+scope+'" data-party="'+p.id+'">'+esc(retirementText(p))+'</strong></div>'+
  check("early","Früherer gesetzlicher Altersrentenbeginn ist bestätigt (unter 65)")+
- field("endAge","Auszahlungsende im Alter (mindestens 85)","number",'min="85" max="120" step="1"')+
+ field("endAge","Auszahlungsende im Alter (mindestens 85)","number",'min="85" max="120" step="1"')+'<p class="input-note" data-avd-end-text="'+p.id+'">'+esc(avdEndText(p))+'</p>'+avdEndQuick(p,scope)+
  field("payoutRate","Jährliche Rendite in der Auszahlungsphase (%)","number",'min="0" max="20" step="0.01"')+
  field("lump","Einmalige Kapitalauszahlung bei Rentenbeginn (%)","number",'min="0" max="30" step="0.01"')+
  '<p class="input-note">AVD-Auszahlungen sind brutto und gehen in den freien Topf über. Zulage und Steuerplus werden modellhaft im selben Monat des Folgejahres angesetzt. Geplante Entnahmen daraus werden wie bisher separat erfasst. Keine verbindliche Anbieter- oder Steuerprognose.</p></div>';
@@ -191,6 +273,7 @@ function updateAvdInput(el){
  const d=el.dataset,p=find(state.parties,d.party);if(!p?.avd)return;
  if(d.avdField){const k=d.avdField;p.avd[k]=el.type==="checkbox"?el.checked:el.value===""?null:["status","taxMode"].includes(k)?el.value:Number(el.value)}
  else if(d.childField){const c=p.avd.children?.[Number(d.avdChild)];if(c)c[d.childField]=el.value===""?null:d.childField==="id"?el.value:Number(el.value)}
+ if(d.avdField==="endAge"){for(const el of document.querySelectorAll('[data-avd-end-text="'+p.id+'"]'))el.textContent=avdEndText(p);for(const b of document.querySelectorAll('[data-avd-end-age][data-party="'+p.id+'"]')){const selected=Number(b.dataset.avdEndAge)===p.avd.endAge;b.classList.toggle("selected",selected);b.setAttribute("aria-pressed",String(selected))}}
  renderResults();
 }
 
@@ -294,6 +377,7 @@ function updatePartyInput(el){
  updateYear(p);
  for(const label of document.querySelectorAll("[data-computed]")){if(label.dataset.party===String(p.id)||label.dataset.computed===d.scope)label.textContent=retirementText(p)}
  for(const b of document.querySelectorAll('.step-button[data-scope="'+d.scope+'"]'))if(Number(b.dataset.step)>0)b.disabled=!p.name.trim();
+ if(d.partyField!=="name"){refreshDateSuggestions(p);for(const el of document.querySelectorAll('[data-avd-until="'+p.id+'"]'))el.textContent=Number.isInteger(p.retireDate)?"Letzter Sparmonat: "+fmtFullMonth(p.retireDate-1)+".":"Rentenmonat noch nicht festgelegt."; }
  renderPartyCards();renderResults();
 }
 function addRecord(d){
@@ -348,10 +432,13 @@ function init(){
  }else window.addEventListener("resize",()=>{if(result&&tab==="display")renderCapitalChart(result)});
  updateBasics();navigate(location.hash.slice(1)||"start",false);window.addEventListener("popstate",()=>navigate(location.hash.slice(1)||"start",false));window.addEventListener("resize",()=>{if(monthContext)positionMonthPopup()});
  document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el)}else if(el.id==="rateExact"){state.rate=el.value===""?null:Math.min(20,num(el.value));renderResults()}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?(el.value===""?null:roundCent(el.value)):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
- document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll()}else if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
+ document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll()}else if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);refreshDateSuggestions();renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
  document.addEventListener("click",e=>{
   if(e.target.id==="monthOverlay"){closeMonthPicker();return}
   const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+  if(d.quickMonth!==undefined){chooseQuickMonth(d);return}
+  if(d.regularAge){const p=targetParty(d),r=regularRetirement(p);if(r){p.retireAge=r.years;p.retireMonths=r.months;p.manualDate=null;p.manualYear=null;updateYear(p);renderAll()}return}
+  if(d.avdEndAge){const p=targetParty(d);if(p?.avd){p.avd.endAge=Number(d.avdEndAge);renderAll()}return}
   if(d.monthPicker){openMonthPicker(b);return}
   if(b.id==="monthPrev"&&monthContext){monthContext.year--;renderMonthPopup();return}
   if(b.id==="monthNext"&&monthContext){monthContext.year++;renderMonthPopup();return}

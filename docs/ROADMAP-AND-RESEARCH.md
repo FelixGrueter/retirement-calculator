@@ -76,3 +76,10 @@ Erste Quellcode-Analysen und neun lokale Referenztests sind dokumentiert. Fremde
 
 ### AVD-Implementierung 01.01.2027
 Produktionsmodul mit Monatsledger, Förderungen, tariflicher Günstigerprüfung und Bruttoauszahlungen in der bestehenden App integriert. [Rechtsbasis, Testprotokoll und Grenzen](AVD-2027.md). Folgearbeiten: jährliche Status-/Einkommensänderungen, steuerpflichtige Auszahlungsanteile, mehrere Verträge/Überträge, Sonderfälle, unabhängiges fachliches Review und der gemeinsame Zielsolver (#10).
+
+### Mitdenkende Eingaben – dauerhafte UX-Anforderung (01.01.2027)
+[Projektregeln](../AGENTS.md) gelten auch für künftige Bausteine und den geplanten Ziel-Rentenmodus. Vorhandene Alters-/Datumsangaben werden automatisch zur Berechnung freiwilliger Schnellauswahlen verwendet; keine ungefragte Vorbelegung oder Änderung bereits bestätigter Daten.
+- Regelaltersgrenze nach Geburtsjahr (§§ [35](https://www.gesetze-im-internet.de/sgb_6/__35.html), [235](https://www.gesetze-im-internet.de/sgb_6/__235.html) SGB VI), gesonderter voraussichtlicher regulärer Rentenbeginn im Folgemonat (§ [99](https://www.gesetze-im-internet.de/sgb_6/__99.html); bei Geburt am Monatsersten ggf. derselbe Monat). Keine Prüfung individueller Wartezeiten, vorzeitiger Rentenansprüche oder späterer Gesetzesänderungen.
+- Spar- und Entnahmephasen: aktueller Monat, 18. Geburtstag, letzter Monat vor dem Rentenbeginn, Auszahlungsende 85/90/95, zwölf Monate/fünf Jahre ab gewähltem Start sowie gewählter Berechnungshorizont. Vorschläge sind je Partei und abhängig von der Eingabeart; Zeiten innerhalb inklusiver Monatsintervalle. Freier Monatspicker bleibt erhalten.
+- AVD: Start ab 18 als Planungshilfe, nicht als Förderberechtigungsprüfung, bzw. aktueller Monat bei Erwachsenen; Hinweis zum letzten Sparmonat; Endalter 85/90/95 mit errechnetem Monat. Alle Empfehlungen im Onboarding und Schnellzugriff.
+- Tests: `tests/date-suggestions.test.cjs` (8 neue automatisierte Tests, 31 insgesamt bestanden).
