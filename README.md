@@ -25,3 +25,6 @@ Die Migration basiert auf dem lokal verfügbaren Archiv der Sites-Version 7. Die
 Die Modellrechnung ist nominal und vor Steuern; sie ist keine Finanzberatung. Aktuell beginnt die Monatsrechnung im Januar 2027. Die Anwendung verarbeitet Eingaben im Browser, nicht in einem Anwendungsbackend. Die Website und das Repository sind öffentlich; keine persönlichen Finanzdaten im Quellcode, in Issues oder öffentlichen Beispielen speichern.
 
 Die Lizenz für eine spätere Open-Source-Veröffentlichung wird nach der technischen Evaluierung ausgewählt. Bis eine Lizenz ausgewiesen wird, ist keine allgemeine Nutzungserlaubnis für den Quellcode erteilt.
+
+## Altersvorsorgedepot 2027
+Optional je Partei im letzten Formularschritt und Schnellzugriff. Details, Rechtsstand, Annahmen und Grenzen: [AVD-Modul](docs/AVD-2027.md). Automatisierte Tests: `node --test tests/*.test.cjs`.

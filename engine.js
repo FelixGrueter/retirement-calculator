@@ -1,11 +1,12 @@
 function calculate(s){
  const ps=activeParties(s),ids=new Set(ps.map(p=>p.id)),assets=s.assets.filter(a=>ids.has(a.party)&&Number.isFinite(a.amount)&&Number.isInteger(a.date)&&a.date>=BASE&&a.date<=MAX),phases=s.phases.filter(q=>ids.has(q.party)&&Number.isFinite(q.amount)&&valid(q));
  const end=Math.min(2150,Math.max(2027,Math.trunc(s.horizon))),r=Math.pow(1+Math.min(20,num(s.rate))/100,1/12)-1;
+ const avd=typeof AVD!=="undefined"?AVD.simulate(ps,end,Math.min(20,num(s.rate))):{enabled:0,accounts:[],monthly:{},annual:{},errors:[],warnings:[]};
  const totals=Object.fromEntries(ps.map(p=>[p.id,{capital:0,savings:0,out:0,missing:0}]));
  const startAssets=assets.filter(a=>a.date===BASE);for(const a of startAssets)totals[a.party].capital+=num(a.amount);
  let start=sum(startAssets.map(a=>num(a.amount))),b=start,growth=0,oneOff=0,savings=0,firstShortfall=null;
  const empty=()=>Object.fromEntries(ps.map(p=>[p.id,0]));
- const annual=[{year:2026,b,oneOff:0,savings:0,out:empty(),growth:0}],monthly=[{date:BASE,b}];
+ const annual=[{year:2026,b,free:b,oneOff:0,savings:0,out:empty(),growth:0}],monthly=[{date:BASE,b,free:b}];let avdBalance=0;
  const payoutDates=phases.filter(q=>q.type==="out"&&q.amount>0&&q.start<=(end+1)*12-1).map(q=>q.start);
  const firstPayout=payoutDates.length?Math.min(...payoutDates):null,anniversaries=[];
  for(let y=2027;y<=end;y++){let yo=0,ys=0,yg=0,pout=empty();for(let m=0;m<12;m++){
@@ -13,11 +14,12 @@ function calculate(s){
   for(const a of assets.filter(a=>a.date===t)){let v=num(a.amount);b+=v;oneOff+=v;yo+=v;totals[a.party].capital+=v}
   const out=empty();
   for(const q of phases.filter(q=>active(q,t))){let v=num(q.amount);if(q.type==="in"){b+=v;savings+=v;ys+=v;totals[q.party].savings+=v}else if(q.type==="out")out[q.party]+=v}
+  const am=avd.monthly[t];if(am){b+=am.transfer;avdBalance=am.balance;}
   const planned=sum(Object.values(out)),ratio=planned?Math.min(1,b/planned):1;if(ratio<1-1e-10&&firstShortfall===null)firstShortfall=t;
-  for(const p of ps){const v=out[p.id]*ratio;pout[p.id]+=v;totals[p.id].out+=v;totals[p.id].missing+=out[p.id]-v;b-=v}b=Math.max(0,b);monthly.push({date:t,b});
-  if(firstPayout!==null&&t>=firstPayout&&(t-firstPayout)%12===0)anniversaries.push({date:t,b});
- }annual.push({year:y,b,oneOff:yo,savings:ys,out:pout,growth:yg})}
- return {ps,end,start,b,growth,oneOff,savings,totals,totalOut:sum(Object.values(totals).map(t=>t.out)),missing:sum(Object.values(totals).map(t=>t.missing)),firstShortfall,annual,monthly,firstPayout,anniversaries};
+  for(const p of ps){const v=out[p.id]*ratio;pout[p.id]+=v;totals[p.id].out+=v;totals[p.id].missing+=out[p.id]-v;b-=v}b=Math.max(0,b);monthly.push({date:t,b:b+avdBalance,free:b,avd:avdBalance});
+  if(firstPayout!==null&&t>=firstPayout&&(t-firstPayout)%12===0)anniversaries.push({date:t,b:b+avdBalance});
+ }annual.push({year:y,b:b+avdBalance,free:b,avd:avd.annual[y],oneOff:yo,savings:ys,out:pout,growth:yg})}
+ return {ps,end,start,b:b+avdBalance,free:b,avd,growth,oneOff,savings,totals,totalOut:sum(Object.values(totals).map(t=>t.out)),missing:sum(Object.values(totals).map(t=>t.missing)),firstShortfall,annual,monthly,firstPayout,anniversaries};
 }
 
 let lastCapitalWidth=0;
@@ -43,8 +45,8 @@ function yearTicks(first,last,plotWidth){
 }
 function renderCapitalChart(result){
  const {ps,annual}=result,chart=$("chart");
- $("chartSubtitle").textContent="Vermögen zum Jahresende · nominal, vor Steuern";
- const points=annual.map(a=>({year:a.year,b:roundHundred(a.b)}));
+ $("chartSubtitle").textContent=result.avd?.enabled?"Freies Vermögen und AVD zum Jahresende · brutto":"Vermögen zum Jahresende · nominal, vor Steuern";
+ const points=annual.map(a=>({year:a.year,b:a.b,free:a.free,avd:a.avd?.balance??0,precise:result.avd?.enabled>0}));
  if(!points.length){chart.innerHTML='<p class="empty-state">Noch keine Berechnungsdaten.</p>';$("legend").innerHTML="";return}
  const first=points[0].year,last=points[points.length-1].year,span=Math.max(1,last-first);
  const W=Math.max(280,Math.round(chart.clientWidth||800)),H=W<480?270:W<750?310:350;
@@ -83,8 +85,8 @@ function bindCapitalChart(chart,g){
   point.setAttribute("cx",px);point.setAttribute("cy",py);
   const labelX=clamp(px,27,g.W-27);yearBg.setAttribute("x",labelX-27);yearLabel.setAttribute("x",labelX);yearLabel.textContent=a.year;
   selection.setAttribute("visibility","visible");
-  tipYear.textContent=a.year===2026?"Dezember 2026":String(a.year);tipMoney.textContent=money(a.b);
-  tooltip.querySelector("small").textContent=a.year===2026?"Startkapital":"Kapital zum Jahresende";
+  tipYear.textContent=a.year===2026?"Dezember 2026":String(a.year);tipMoney.textContent=a.precise?exactMoney(a.b):money(a.b);
+  tooltip.querySelector("small").textContent=a.year===2026?"Startkapital":a.precise?"Frei: "+exactMoney(a.free)+" · AVD: "+exactMoney(a.avd):"Kapital zum Jahresende";
   tooltip.hidden=false;
   const scale=svg.getBoundingClientRect().width/g.W||1;
   const left=clamp(px*scale-tooltip.offsetWidth/2,4,Math.max(4,wrap.clientWidth-tooltip.offsetWidth-4));
@@ -125,8 +127,15 @@ function renderCharts(){
  const tl=135,tw=W-tl-R,xT=t=>tl+(t-START)/((end-2027+1)*12)*tw,th=34+ps.length*34;
  $("timeline").innerHTML='<svg viewBox="0 0 720 '+th+'" role="img" aria-label="Zeitleiste der Entnahmephasen">'+[...new Set(ticks.map(yr=>Math.max(2027,yr)))].map(yr=>{let xx=xT(yr*12);return '<line x1="'+xx+'" x2="'+xx+'" y1="18" y2="'+(th-4)+'" stroke="#e1e9e9"/><text x="'+xx+'" y="12" text-anchor="middle">'+Math.max(2027,yr)+'</text>'}).join("")+ps.map((p,j)=>'<text x="0" y="'+(43+j*34)+'">'+esc(p.name.length>21?p.name.slice(0,19)+"…":p.name)+'<title>'+esc(p.name)+'</title></text><rect x="'+tl+'" y="'+(27+j*34)+'" width="'+tw+'" height="20" rx="4" fill="#edf2f2"/>'+state.phases.filter(q=>q.party===p.id&&q.type==="out"&&valid(q)&&q.amount>0&&q.end>=START&&q.start<=(end+1)*12-1).map(q=>{let a=Math.max(START,q.start),z=Math.min((end+1)*12,q.end+1);return '<rect x="'+xT(a)+'" y="'+(27+j*34)+'" width="'+Math.max(1,xT(z)-xT(a))+'" height="20" rx="4" fill="'+p.color+'"><title>'+(q.once?fmtMonth(q.start):fmtMonth(q.start)+' bis '+fmtMonth(q.end))+' · '+money(q.amount)+(q.once?'':'/Monat')+'</title></rect>'}).join("")).join("")+'</svg>';
  $("payments").innerHTML=ps.map(p=>{const t=totals[p.id];return '<div class="payment"><div class="paymentline"><span><i class="dot" style="background:'+p.color+'"></i> '+esc(p.name)+'</span><strong>'+money(t.out)+'</strong></div><div class="bar"><div style="width:'+(t.out/Math.max(1,...ps.map(p=>totals[p.id].out))*100)+'%;background:'+p.color+'"></div></div><div class="payment-details"><div>Kapitalbausteine<strong>'+money(t.capital)+'</strong></div><div>Sparraten<strong>'+money(t.savings)+'</strong></div><div>Entnommen<strong>'+money(t.out)+'</strong></div></div>'+(t.missing>0.01?'<p class="phaseinfo error">Nicht finanzierbar: '+money(t.missing)+'</p>':'')+'</div>'}).join("");
- $("balance").innerHTML=[["Startkapital Dez. 2026",money(start)],["Weitere Einmalanlagen",money(oneOff)],["Monatliche Sparraten",money(savings)],["Wertzuwachs","+ "+money(growth)],["Auszahlungen","− "+money(totalOut)],["Restkapital "+end,money(b)]].map(([l,v])=>'<div class="balance-row"><span>'+l+'</span><strong>'+v+'</strong></div>').join("");
- $("yearHead").innerHTML='<tr>'+["Jahr","Einmalanlagen","Sparraten",...ps.map(p=>p.name+" · Entnahme"),"Wertzuwachs","Kapital Ende Jahr"].map(v=>'<th>'+esc(v)+'</th>').join("")+'</tr>';
- $("yearRows").innerHTML=annual.map(a=>'<tr><td>'+a.year+'</td>'+[a.year===2026?start:a.oneOff,a.savings,...ps.map(p=>a.out[p.id]),a.growth,a.b].map(v=>'<td>'+money(v)+'</td>').join("")+'</tr>').join("");
-
+ const avd=result.avd,has=avd.enabled>0;
+ const avdOwn=sum(avd.accounts.map(a=>a.own)),grants=sum(avd.accounts.map(a=>a.grant)),refunds=sum(avd.accounts.map(a=>a.transfer-a.payout)),avdGrowth=sum(avd.accounts.map(a=>a.growth-a.fees));
+ const fmt=has?exactMoney:money;
+ $("balance").innerHTML=[["Startkapital Dez. 2026",start],["Weitere Einmalanlagen",oneOff],["Freie Sparraten",savings],["Wertzuwachs freier Topf",growth],...(has?[["AVD-Eigenbeiträge",avdOwn],["AVD-Zulagen gutgeschrieben",grants],["Steuerentlastung reinvestiert",refunds],["AVD-Wertzuwachs nach Kosten",avdGrowth]]:[]),["Auszahlungen aus freiem Topf",-totalOut],...(has?[["Freies Restkapital",result.free],["Gebundenes AVD",b-result.free]]:[]),["Restkapital "+end,b]].map(([l,v])=>'<div class="balance-row"><span>'+l+'</span><strong>'+fmt(v)+'</strong></div>').join("");
+ const tab=annualTable(result);
+ $("yearHead").innerHTML='<tr>'+tab.headers.map(v=>'<th>'+esc(v)+'</th>').join("")+'</tr>';
+ $("yearRows").innerHTML=tab.rows.map(row=>'<tr><td>'+row[0]+'</td>'+row.slice(1).map(v=>'<td>'+exactMoney(v)+'</td>').join("")+'</tr>').join("");
+}
+function annualTable(result){
+ const {ps,annual,start,avd}=result,has=avd.enabled>0,columns=[["AVD-Eigenbeitrag","own"],["Grundzulage Anspruch","base"],["Kinderzulage Anspruch","child"],["Einsteigerbonus Anspruch","bonus"],["Steuerplus Anspruch","earnedRefund"],["Zulagen gutgeschrieben","grant"],["Steuerplus erhalten","refund"],["AVD-Bruttoauszahlung (Transfer)","payout"],["AVD-Wertzuwachs","growth"],["AVD-Kosten","fees"],["AVD-Restkapital","balance"]];
+ return {headers:["Jahr","Einmalanlagen","Freie Sparraten",...ps.map(p=>p.name+" · Entnahme"),"Freier Wertzuwachs",...(has?[...columns.map(c=>c[0]),"Freies Restkapital"]:[]),"Kapital Ende Jahr"],rows:annual.map(a=>[a.year,a.year===2026?start:a.oneOff,a.savings,...ps.map(p=>a.out[p.id]),a.growth,...(has?[...columns.map(c=>a.avd?.[c[1]]??0),a.free]:[]),a.b])};
 }

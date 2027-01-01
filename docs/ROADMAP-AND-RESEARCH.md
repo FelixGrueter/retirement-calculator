@@ -73,3 +73,6 @@ Erste Quellcode-Analysen und neun lokale Referenztests sind dokumentiert. Fremde
 - Die bisherige Rechenlogik startet im Januar 2027, Basisstand Dezember 2026; dynamisches Basisdatum und Import vorhandener Planungen sind geplante Weiterentwicklungen.
 - Open-Source-Recherche ist eine Vorprüfung anhand öffentlicher Projektdokumentation, nicht ein abgeschlossener Code-Audit. Die endgültige Lizenzentscheidung ist offen. Keine externen Rechenbibliotheken wurden übernommen.
 - Priorisierung aktualisiert: AVD mit minimaler Datenmodellerweiterung zuerst; Zielsolver/Onboarding im Anschluss; weitere Bedienbarkeit und Simulation später. Die Issues sind die operative Aufgabenliste.
+
+### AVD-Implementierung 01.01.2027
+Produktionsmodul mit Monatsledger, Förderungen, tariflicher Günstigerprüfung und Bruttoauszahlungen in der bestehenden App integriert. [Rechtsbasis, Testprotokoll und Grenzen](AVD-2027.md). Folgearbeiten: jährliche Status-/Einkommensänderungen, steuerpflichtige Auszahlungsanteile, mehrere Verträge/Überträge, Sonderfälle, unabhängiges fachliches Review und der gemeinsame Zielsolver (#10).

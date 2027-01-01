@@ -11,10 +11,10 @@
 <div class="display-top"><div class="panel summary-panel"><div class="section-title"><h2>Familienparteien</h2><button class="text-button" data-tab="parties">Parteien bearbeiten</button></div><div id="partySummary" class="summary-grid"></div></div>
 <section class="panel assumptions"><div><h2>Berechnungsannahmen</h2><p>Gemeinsamer Topf · Modellrechnung ab Januar 2027</p></div><label>Jährliche Rendite (%)<input type="number" min="0" max="20" step="0.5" id="rateExact" placeholder="z. B. 5"></label><label>Berechnung bis (Jahr)<select id="horizon"></select></label></section>
 </div>
-<div class="metrics" id="metrics"></div>
+<div class="metrics" id="metrics"></div><section class="panel avd-results" id="avdResults" hidden></section>
 <section class="panel chartpanel"><div class="section-title"><div><h2>Vermögensentwicklung</h2><p id="chartSubtitle">Vermögen zum Jahresende · nominal, vor Steuern</p></div></div><div id="chart" class="chart"></div><div id="legend" class="legend"></div><div id="status" role="status"></div><div id="milestones" class="milestones"></div></section>
 <div class="result-grid"><section class="panel"><h2>Auszahlungsplan</h2><p>Geplante Zeiträume und tatsächlich finanzierte Auszahlungen</p><div id="timeline" class="chart"></div><div id="payments"></div></section><section class="panel"><h2>Gesamtbilanz</h2><div id="balance"></div></section></div>
-<p class="footnote">Modellrechnung ab Januar 2027 mit monatlicher Verzinsung, konstanter effektiver Jahresrendite und Startkapital zum Dezember 2026. Spätere Einzahlungen gehen zum Monatsende vor den Auszahlungen ein. Regelmäßige Phasen umfassen beide Grenzmonate. Gleichzeitige Auszahlungen werden addiert und bei unzureichendem Kapital anteilig gekürzt. Steuern, Kosten, Inflation, Kursschwankungen und Eigentumsanteile sind nicht berücksichtigt. Geldwerte werden auf volle 100 € abgerundet dargestellt; die interne Verzinsung bleibt ungerundet.</p>
+<p class="footnote">Modellrechnung ab Januar 2027 mit monatlicher Verzinsung, konstanter effektiver Jahresrendite und Startkapital zum Dezember 2026. Spätere Einzahlungen gehen zum Monatsende vor den Auszahlungen ein. Regelmäßige Phasen umfassen beide Grenzmonate. Gleichzeitige Auszahlungen werden addiert und bei unzureichendem Kapital anteilig gekürzt. Freier Topf ohne Steuern, Kosten und Inflation. AVD: Bruttowerte, eigene Kosten- und Förderannahmen, kein verbindlicher Steuerbescheid. Übersicht gerundet auf 100 €, AVD-Details und Jahresübersicht centgenau.</p>
 </div></div></section>
 <section id="view-annual" class="view" hidden><div class="page-title"><div><h1>Jahresübersicht</h1><p>Kapital, Einmalanlagen, Sparraten und Entnahmen pro Jahr.</p></div><button id="csv" class="primary">CSV exportieren</button></div><section class="panel annual"><div id="annualNotice" class="status warn" hidden></div><div id="annualEmpty" class="empty-state" hidden></div><div class="tablewrap"><table><thead id="yearHead"></thead><tbody id="yearRows"></tbody></table></div></section></section>
 </main>
@@ -31,4 +31,4 @@
   <h2 id="confirmTitle"></h2><p id="confirmMessage"></p>
   <div class="confirm-actions"><button class="secondary" id="cancelConfirm">Abbrechen</button><button class="danger" id="acceptConfirm">Löschen</button></div>
  </section>
-</div><script src="engine.js"></script><script src="app.js"></script></body></html>
+</div><script src="avd.js"></script><script src="engine.js"></script><script src="app.js"></script></body></html>

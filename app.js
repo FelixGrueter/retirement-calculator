@@ -2,13 +2,15 @@
 const START=2027*12,BASE=START-1,MAX=2150*12+11,KEY="family-retirement-flex-v1";
 const MONTHS=["Jan","Feb","Mär","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez"];
 const COLORS=["#417dc2","#249b83","#bf862d","#8c6ab8","#ca616a","#298991","#8b9b36","#ae6842"];
-const STEPS=["Name","Geburtsmonat","Renteneintritt","Startkapital","Einzahlungen","Auszahlungen"];
+const STEPS=["Name","Geburtsmonat","Renteneintritt","Startkapital","Einzahlungen","Auszahlungen","Altersvorsorgedepot"];
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num=v=>Math.max(0,Number.isFinite(Number(v))?Number(v):0);
 const sum=a=>a.reduce((s,v)=>s+v,0);
-// Keep full calculation precision; round monetary displays and entered amounts down.
+// Keep cent inputs; legacy summary keeps the rounded overview.
 const roundHundred=n=>{const v=Number(n);return Number.isFinite(v)?Math.floor(v/100+Number.EPSILON*Math.abs(v/100)*4)*100:0};
+const exactMoney=n=>new Intl.NumberFormat("de-DE",{style:"currency",currency:"EUR"}).format(n??0);
+const roundCent=n=>Math.round(num(n)*100)/100;
 const money=n=>new Intl.NumberFormat("de-DE",{style:"currency",currency:"EUR",minimumFractionDigits:0,maximumFractionDigits:0}).format(roundHundred(n));
 const year=t=>Number.isInteger(t)?Math.floor(t/12):null,mon=t=>Number.isInteger(t)?t%12:null,fmtMonth=t=>MONTHS[mon(t)]+" "+year(t);
 const FULL_MONTHS=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
@@ -24,8 +26,8 @@ function migrate(s){
  if(!s||!Array.isArray(s.parties)||!Array.isArray(s.assets)||!Array.isArray(s.phases))return blank();
  s.rate=Number.isFinite(s.rate)?s.rate:null;s.horizon=Number.isInteger(s.horizon)?s.horizon:null;
  for(const p of s.parties){p.age??=null;p.birthDate??=null;p.retireAge??=null;p.retireMonths??=null;p.manualDate??=null;p.ageRef??=null;if(!Object.hasOwn(p,"manualYear"))p.manualYear=p.year??null;p.name=String(p.name??"");p.color=COLORS[(p.id-1)%COLORS.length];}
- for(const a of s.assets){if(Number.isFinite(a.amount))a.amount=roundHundred(num(a.amount));a.kind??=a.date===BASE||a.dateYear===2026?"start":"deposit";if(a.kind==="start")a.date=BASE;}
- for(const q of s.phases){if(Number.isFinite(q.amount))q.amount=roundHundred(num(q.amount));q.once??=false;}
+ for(const a of s.assets){if(Number.isFinite(a.amount))a.amount=roundCent(a.amount);a.kind??=a.date===BASE||a.dateYear===2026?"start":"deposit";if(a.kind==="start")a.date=BASE;}
+ for(const q of s.phases){if(Number.isFinite(q.amount))q.amount=roundCent(q.amount);q.once??=false;}
  return s;
 }
 let state=blank();try{state=migrate(JSON.parse(localStorage.getItem(KEY)))}catch{}
@@ -101,7 +103,7 @@ function applyMonth(value){
  const c=monthContext;if(!c)return;
  if(value!==null&&(!Number.isInteger(value)||value<c.min||value>c.max))return;
  const d=c.data;
- if(d.partyDate){
+ if(d.avdDate){const p=find(state.parties,d.party);if(p?.avd)p.avd[d.avdDate]=value;}else if(d.partyDate){
   const p=targetParty(d,true);if(!p)return;
   p[d.partyDate]=value;
   if(d.partyDate==="birthDate"&&value===null){p.age=null;p.ageRef=null}
@@ -136,7 +138,7 @@ function recordHtml(row,i,list,kind,scope){
  const recurring=kind==="in"||kind==="out",start=kind==="start",title=start?"Kapitalbaustein":recurring?"Regelmäßige "+(kind==="in"?"Einzahlung":"Auszahlung"):kind==="deposit"?"Einmalige Einzahlung":"Einmalige Auszahlung";
  let html='<div class="record"><div class="record-top"><strong>'+title+' '+(i+1)+'</strong><button class="icon-button" data-remove-row="'+row.id+'" data-list="'+list+'" aria-label="Eintrag entfernen">×</button></div>';
  if(list==="assets")html+='<label>Bezeichnung (optional)<input type="text" maxlength="100" data-row="'+row.id+'" data-list="assets" data-row-field="name" value="'+val(row.name)+'" placeholder="Bezeichnung"></label>';
- html+='<label>'+(recurring?"Monatlicher Betrag (€)":"Betrag (€)")+'<input type="number" step="100" min="0" data-row="'+row.id+'" data-list="'+list+'" data-row-field="amount" value="'+val(row.amount)+'" placeholder="Betrag eingeben"></label>';
+ html+='<label>'+(recurring?"Monatlicher Betrag (€)":"Betrag (€)")+'<input type="number" step="0.01" min="0" data-row="'+row.id+'" data-list="'+list+'" data-row-field="amount" value="'+val(row.amount)+'" placeholder="Betrag eingeben"></label>';
  if(recurring)html+='<div class="dates">'+dateField(row,"start","Von",list,scope)+dateField(row,"end","Bis",list,scope)+'</div>';
  else if(!start)html+=dateField(row,list==="assets"?"date":"start","Zeitpunkt",list,scope);
  if(recurring&&valid(row)&&Number.isFinite(row.amount))html+='<p class="phaseinfo" data-row-info="'+row.id+'">'+(row.end-row.start+1)+' Monate · '+money((row.end-row.start+1)*row.amount)+' geplant</p>';
@@ -154,16 +156,55 @@ function recordGroup(p,scope,kind){
  const g=groups[kind],rows=p?state[g.list].filter(r=>r.party===p.id&&g.filter(r)):[];
  return '<div class="record-group"><div class="group-header"><h3>'+g.title+'</h3><button class="small" '+scopeAttr(scope,p)+' data-add-row="'+kind+'">'+g.button+'</button></div>'+(rows.map((r,i)=>recordHtml(r,i,g.list,kind,scope)).join("")||'<p class="empty">Keine Einträge angelegt.</p>')+'</div>';
 }
+function avdFields(p,scope="avd"){
+ if(!p)return '<p class="empty">Bitte zuerst eine Partei anlegen.</p>';
+ const a=p.avd??{},attr=' data-party="'+p.id+'"',field=(k,label,type="number",extra="")=>'<label>'+label+'<input '+attr+' data-avd-field="'+k+'" type="'+type+'" '+extra+' value="'+val(a[k])+'"></label>',
+ select=(k,label,options)=>'<label>'+label+'<select '+attr+' data-avd-field="'+k+'"><option value="">Bitte auswählen</option>'+options.map(([v,l])=>'<option value="'+esc(v)+'" '+(String(a[k])===String(v)?"selected":"")+'>'+esc(l)+'</option>').join("")+'</select></label>',
+ check=(k,label)=>'<label class="avd-check"><input type="checkbox" '+attr+' data-avd-field="'+k+'" '+(a[k]?"checked":"")+'> '+label+'</label>',
+ parties=activeParties(state).filter(q=>q.id!==p.id).map(q=>[q.id,q.name]),
+ months=FULL_MONTHS.map((m,i)=>[i,m]);
+ if(!a.enabled)return '<p class="input-note">Optional: separates steuerlich gefördertes Altersvorsorgedepot ab 2027.</p><button class="primary" data-avd-toggle="'+p.id+'">+ Altersvorsorgedepot hinzufügen</button>';
+ return '<div class="avd-fields"><button class="danger-outline" data-avd-toggle="'+p.id+'">AVD deaktivieren</button><p class="input-note">Ein neuer zertifizierter Vertrag je Person. Beträge in Euro und Cent, zusätzliche Sparbeiträge neben dem freien Depot.</p>'+
+ monthField({id:scope+"-avd-start-"+p.id,label:"Sparbeginn",value:a.start,min:START,max:MAX,hint:null,attrs:attr+' data-avd-date="start"'})+
+ field("monthly","Monatlicher Eigenbeitrag (€)","number",'min="0" max="6840" step="0.01" placeholder="Betrag"')+
+ field("extra","Jährlicher Sonderbeitrag (€), optional","number",'min="0" max="6840" step="0.01"')+select("extraMonth","Monat des Sonderbeitrags (ohne Auswahl: Januar)",months)+
+ select("status","Förderberechtigung (jährlich gleichbleibend)",[["direct","Unmittelbar berechtigt"],["indirect","Mittelbar berechtigt (Ehe-/Lebenspartner)"],["none","Nicht förderberechtigt"]])+
+ '<p class="input-note">Wähle nur eine rechtlich bestehende Berechtigung nach §§ 10a, 79 EStG. Keine automatische Statusprüfung. Unter 120 € Eigenbeitrag pro Jahr keine direkte Zulage.</p>'+
+ (a.status==="indirect"?select("partner","Direkt berechtigte Partnerpartei",parties):"")+
+ (a.status==="direct"?check("bonus","Einsteigerbonus noch nie erhalten und bei Anspruch unter 25")+(p.birthDate%12===0?check("janBonus","Geburtstag nach dem 1. Januar (für Bonus im 25. Lebensjahr)"):""):"")+
+ '<div class="group-header"><h3>Kinderzulagen</h3><button class="small" data-avd-child-add="'+p.id+'">+ Kind</button></div><p class="input-note">Nur rechtlich zugeordnete Kindergeldjahre; dieselbe Kennung pro Kind in allen Parteien verwenden.</p>'+
+ (a.children??[]).map((c,i)=>'<div class="record"><div class="record-top"><strong>Kind</strong><button class="icon-button" data-avd-child-remove="'+i+'"'+attr+'>×</button></div>'+[["id","Kennung","text"],["from","Anspruch ab (Jahr)","number"],["to","Anspruch bis (Jahr, inklusive)","number"]].map(([k,l,t])=>'<label>'+l+'<input type="'+t+'" '+attr+' data-avd-child="'+i+'" data-child-field="'+k+'" value="'+val(c[k])+'" '+(t==="number"?'min="2027" max="2150" step="1"':"")+'></label>').join("")+'</div>').join("")+
+ select("taxMode","Günstigerprüfung (zusätzliche Einkommensteuerentlastung)",[["single","Einzelveranlagung"],["joint","Zusammenveranlagung"],["none","Nicht berechnen"]])+
+ (a.taxMode==="joint"?select("taxPartner","Steuerpartner (gegenseitig auswählen)",parties):"")+
+ (["single","joint"].includes(a.taxMode)?field("zve","Jährliches eigenes zu versteuerndes Einkommen vor AVD-Abzug (€)","number",'min="0" step="0.01"')+check("reinvest","Zusätzliche Steuerentlastung in freies Depot einzahlen"):"")+
+ '<p class="input-note">Bei Zusammenveranlagung jeweils eigenes zvE angeben, nicht zweimal das gemeinsame Einkommen. Steuerentlastung nach Tarif, ohne Soli und Kirchensteuer.</p>'+
+ select("creditMonth","Angenommener Zuflussmonat der Förderung im Folgejahr (ohne Auswahl: Juni)",months)+
+ field("fee","Jährliche Depotkosten (% des Bestands)","number",'min="0" max="100" step="0.01"')+
+ '<h3>Auszahlung</h3><div class="computed"><span>Rentenbeginn</span><strong>'+esc(retirementText(p))+'</strong></div>'+
+ check("early","Früherer gesetzlicher Altersrentenbeginn ist bestätigt (unter 65)")+
+ field("endAge","Auszahlungsende im Alter (mindestens 85)","number",'min="85" max="120" step="1"')+
+ field("payoutRate","Jährliche Rendite in der Auszahlungsphase (%)","number",'min="0" max="20" step="0.01"')+
+ field("lump","Einmalige Kapitalauszahlung bei Rentenbeginn (%)","number",'min="0" max="30" step="0.01"')+
+ '<p class="input-note">AVD-Auszahlungen sind brutto und gehen in den freien Topf über. Zulage und Steuerplus werden modellhaft im selben Monat des Folgejahres angesetzt. Geplante Entnahmen daraus werden wie bisher separat erfasst. Keine verbindliche Anbieter- oder Steuerprognose.</p></div>';
+}
+function updateAvdInput(el){
+ const d=el.dataset,p=find(state.parties,d.party);if(!p?.avd)return;
+ if(d.avdField){const k=d.avdField;p.avd[k]=el.type==="checkbox"?el.checked:el.value===""?null:["status","taxMode"].includes(k)?el.value:Number(el.value)}
+ else if(d.childField){const c=p.avd.children?.[Number(d.avdChild)];if(c)c[d.childField]=el.value===""?null:d.childField==="id"?el.value:Number(el.value)}
+ renderResults();
+}
+
 function stepContent(p,scope,step){
  if(step<3)return personalFields(p,scope,step);
  if(step===3)return '<p class="input-note">Startkapital wird zum Dezember 2026 in den gemeinsamen Topf eingebracht. Du kannst mehrere Bausteine erfassen oder diesen Schritt überspringen.</p>'+recordGroup(p,scope,"start");
  if(step===4)return recordGroup(p,scope,"in")+recordGroup(p,scope,"deposit");
- return recordGroup(p,scope,"out")+recordGroup(p,scope,"payout");
+ if(step===5)return recordGroup(p,scope,"out")+recordGroup(p,scope,"payout");
+ return avdFields(p,scope);
 }
-const descriptions=["Wie soll die Partei in der Planung heißen?","Wähle deinen Geburtsmonat und das Geburtsjahr.","Berechne den geplanten Renteneintritt.","Erfasse das bereits vorhandene Vermögen.","Lege regelmäßige und einmalige Einzahlungen fest.","Plane regelmäßige und einmalige Auszahlungen."];
+const descriptions=["Wie soll die Partei in der Planung heißen?","Wähle deinen Geburtsmonat und das Geburtsjahr.","Berechne den geplanten Renteneintritt.","Erfasse das bereits vorhandene Vermögen.","Lege regelmäßige und einmalige Einzahlungen fest.","Plane regelmäßige und einmalige Auszahlungen.","Optional: staatlich geförderte Altersvorsorge ab 2027."];
 function wizardHtml(p,scope,step){
  const title=scope==="start"?"Hauptpartei":p?.name||"Neue Partei";
- return '<div class="wizard"><nav class="panel steps" aria-label="Formularschritte">'+STEPS.map((name,i)=>'<button class="step-button '+(i<step?"done":"")+'" '+scopeAttr(scope,p)+' data-step="'+i+'" '+(i===step?'aria-current="step"':'')+' '+(i>0&&!p?.name.trim()?"disabled":"")+'><span class="step-num">'+(i+1)+'</span>'+name+'</button>').join("")+'</nav><section class="panel wizard-form"><div class="form-heading"><p>'+esc(title)+'</p><h2>'+STEPS[step]+'</h2><p>'+descriptions[step]+'</p></div><div class="fields">'+stepContent(p,scope,step)+'</div><div class="wizard-footer"><button class="secondary" '+scopeAttr(scope,p)+' data-step="'+(step-1)+'" '+(step===0?"disabled":"")+'>Zurück</button><span class="step-progress">Schritt '+(step+1)+' von '+STEPS.length+'</span><button class="primary" '+scopeAttr(scope,p)+' data-next="'+step+'">'+(step===5?(scope==="start"?"Weitere Parteien":"Zur Anzeige"):"Weiter")+'</button></div></section></div>';
+ return '<div class="wizard"><nav class="panel steps" aria-label="Formularschritte">'+STEPS.map((name,i)=>'<button class="step-button '+(i<step?"done":"")+'" '+scopeAttr(scope,p)+' data-step="'+i+'" '+(i===step?'aria-current="step"':'')+' '+(i>0&&!p?.name.trim()?"disabled":"")+'><span class="step-num">'+(i+1)+'</span>'+name+'</button>').join("")+'</nav><section class="panel wizard-form"><div class="form-heading"><p>'+esc(title)+'</p><h2>'+STEPS[step]+'</h2><p>'+descriptions[step]+'</p></div><div class="fields">'+stepContent(p,scope,step)+'</div><div class="wizard-footer"><button class="secondary" '+scopeAttr(scope,p)+' data-step="'+(step-1)+'" '+(step===0?"disabled":"")+'>Zurück</button><span class="step-progress">Schritt '+(step+1)+' von '+STEPS.length+'</span><button class="primary" '+scopeAttr(scope,p)+' data-next="'+step+'">'+(step===STEPS.length-1?(scope==="start"?"Weitere Parteien":"Zur Anzeige"):"Weiter")+'</button></div></section></div>';
 }
 function renderPartyCards(){
  $("partyCards").innerHTML=extras().map(p=>'<button class="party-card '+(p.id===currentExtra?"selected":"")+'" data-select-party="'+p.id+'"><span class="dot" style="background:'+p.color+'"></span><div><strong>'+esc(p.name||"Neue Partei")+'</strong><small>'+(p.active?"Aktiv":"Pausiert")+(p.year?" · Rente "+esc(retirementText(p)):"")+'</small></div></button>').join("");
@@ -179,7 +220,7 @@ function renderDrawer(){
  const first=!$("drawerContent").innerHTML;
  $("drawerContent").innerHTML=state.parties.length?state.parties.map(p=>{
  const scope=String(p.id),sub=(id,title,body)=>'<details class="drawer-section" data-detail="'+p.id+'-'+id+'" '+(currentOpen.has(p.id+"-"+id)?"open":"")+'><summary>'+title+'</summary><div>'+body+'</div></details>';
- return '<details class="drawer-party" data-detail="p'+p.id+'" '+(currentOpen.has("p"+p.id)||(first&&p===mainParty())?"open":"")+'><summary><span class="dot" style="background:'+p.color+'"></span> <span data-party-label="'+p.id+'">'+esc(p.name||"Neue Partei")+'</span>'+(p.active?"":" (pausiert)")+'</summary><div class="drawer-inner">'+sub("person","Name, Alter und Renteneintritt",personalFields(p,scope,0)+personalFields(p,scope,1)+personalFields(p,scope,2))+sub("capital","Startkapital",recordGroup(p,scope,"start"))+sub("in","Einzahlungen",recordGroup(p,scope,"in")+recordGroup(p,scope,"deposit"))+sub("out","Auszahlungen",recordGroup(p,scope,"out")+recordGroup(p,scope,"payout"))+(p===mainParty()?"":'<div class="party-actions"><button class="secondary" data-toggle-party="'+p.id+'">'+(p.active?"Partei pausieren":"Partei aktivieren")+'</button><button class="danger-outline" data-delete-party="'+p.id+'">Partei löschen</button></div>')+'</div></details>'
+ return '<details class="drawer-party" data-detail="p'+p.id+'" '+(currentOpen.has("p"+p.id)||(first&&p===mainParty())?"open":"")+'><summary><span class="dot" style="background:'+p.color+'"></span> <span data-party-label="'+p.id+'">'+esc(p.name||"Neue Partei")+'</span>'+(p.active?"":" (pausiert)")+'</summary><div class="drawer-inner">'+sub("person","Name, Alter und Renteneintritt",personalFields(p,scope,0)+personalFields(p,scope,1)+personalFields(p,scope,2))+sub("capital","Startkapital",recordGroup(p,scope,"start"))+sub("in","Einzahlungen",recordGroup(p,scope,"in")+recordGroup(p,scope,"deposit"))+sub("out","Auszahlungen",recordGroup(p,scope,"out")+recordGroup(p,scope,"payout"))+sub("avd","Altersvorsorgedepot",avdFields(p,scope))+(p===mainParty()?"":'<div class="party-actions"><button class="secondary" data-toggle-party="'+p.id+'">'+(p.active?"Partei pausieren":"Partei aktivieren")+'</button><button class="danger-outline" data-delete-party="'+p.id+'">Partei löschen</button></div>')+'</div></details>'
  }).join(""):'<p class="empty">Noch keine Parteien erfasst.</p><button class="primary" data-tab="start">Zur Erfassung</button>';
 }
 function plannedTotal(p,kind){
@@ -196,6 +237,14 @@ function renderSummary(){
 function hasIncomplete(){
  const ids=new Set(activeParties(state).map(p=>p.id));return state.assets.some(a=>ids.has(a.party)&&(!Number.isInteger(a.date)||!Number.isFinite(a.amount)))||state.phases.some(a=>ids.has(a.party)&&(!valid(a)||!Number.isFinite(a.amount)));
 }
+function renderAvd(result){
+ const box=$("avdResults"),a=result?.avd;
+ box.hidden=!a?.enabled;if(box.hidden){box.innerHTML="";return}
+ const money=exactMoney;
+ box.innerHTML='<h2>Altersvorsorgedepot · Förderung und Kapital</h2><p class="input-note">Brutto, nominal; Ansprüche pro Beitragsjahr und tatsächliche Modellzuflüsse getrennt. AVD-Guthaben ist bis zur Auszahlung gebunden.</p>'+
+ [...a.errors,...a.warnings].map(v=>'<div class="status warn">'+esc(v)+'</div>').join("")+
+ (a.errors.length?'<p class="input-note">AVD-Modell bis zur Korrektur aus der Gesamtrechnung ausgeschlossen.</p>':'<div class="summary-grid">'+a.accounts.map(c=>'<div class="summary-card"><h3>'+esc(c.name)+'</h3><dl>'+[["Eigenbeiträge",c.own],["Grundzulage (Anspruch)",c.base],["Kinderzulage (Anspruch)",c.child],["Einsteigerbonus (Anspruch)",c.bonus],["Zusätzliches Steuerplus (Anspruch)",c.earnedRefund],["Zulagen gutgeschrieben",c.grant],["Steuerplus erhalten",c.refund],["Wertzuwachs",c.growth],["Kosten",c.fees],["Kapital zum Rentenbeginn",c.payoutStart],["Erste monatliche Bruttoauszahlung",c.firstRegular],["Bruttoauszahlungen gesamt",c.payout],["AVD-Restkapital",c.balance]].map(([l,v])=>'<div><dt>'+l+'</dt><dd>'+money(v)+'</dd></div>').join("")+'</dl></div>').join("")+'</div>');
+}
 function renderResults(){
  renderSummary();
  const ready=Number.isFinite(state.rate)&&Number.isInteger(state.horizon)&&state.horizon>=2027&&state.horizon<=2150&&activeParties(state).length>0;
@@ -203,7 +252,7 @@ function renderResults(){
  $("annualEmpty").hidden=ready;
  $("annualNotice").hidden=!ready||!hasIncomplete();$("annualNotice").textContent="Unvollständige oder ungültige Einträge werden noch nicht berücksichtigt.";
  if(!ready){
-  result=null;
+  result=null;renderAvd(null);
   $("chartSubtitle").textContent="Vermögen zum Jahresende · nominal, vor Steuern";
   $("metrics").innerHTML=["Startkapital Dez. 2026","Zusätzliche Einmalanlagen","Auszahlungen gesamt","Restkapital"].map((l,i)=>'<div class="metric '+(i===3?"primary":"")+'"><small>'+l+'</small><strong>–</strong></div>').join("");
   for(const id of ["legend","status","milestones","payments","yearHead","yearRows"])$(id).innerHTML="";
@@ -211,9 +260,10 @@ function renderResults(){
   for(const id of ["chart","timeline","balance"])$(id).innerHTML='<p class="empty-state">'+message+'</p>';
   $("annualEmpty").innerHTML=message+' <button class="text-button" data-tab="display">Zur Anzeige</button>';
  }else{
-  result=calculate(state);const {start,oneOff,totalOut,b,end}=result;
+  result=calculate(state);renderAvd(result);if(result.avd.errors.length){$("annualNotice").hidden=false;$("annualNotice").textContent="AVD ausgeschlossen: "+result.avd.errors.join(" · ");}const {start,oneOff,totalOut,b,end}=result;
   $("metrics").innerHTML=[["Startkapital Dez. 2026",money(start)],["Zusätzliche Einmalanlagen",money(oneOff)],["Auszahlungen gesamt",money(totalOut)],["Restkapital Ende "+end,money(b)]].map(([l,v],i)=>'<div class="metric '+(i===3?"primary":"")+'"><small>'+l+'</small><strong>'+v+'</strong></div>').join("");
   renderCharts();
+  if(result.avd.errors.length)$("status").insertAdjacentHTML("afterbegin",'<div class="status warn">AVD nicht berechnet: Bitte Angaben korrigieren.</div>');
  }
  save();
 }
@@ -260,9 +310,9 @@ function updateDate(el){
  q[k]=q[yk]===null||q[mk]===null?null:q[yk]*12+q[mk];if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth;}
  if(d.list==="phases")updateRowInfo(q);renderResults();
 }
-function setStep(scope,step){step=Math.max(0,Math.min(5,step));if(scope==="start")startStep=step;else extraStep=step;renderWizards();renderDrawer();renderResults()}
+function setStep(scope,step){step=Math.max(0,Math.min(STEPS.length-1,step));if(scope==="start")startStep=step;else extraStep=step;renderWizards();renderDrawer();renderResults()}
 function allowStep(scope,to){const p=partyFor(scope);if(to>0&&!p?.name.trim()){const field=document.querySelector('[data-scope="'+scope+'"][data-party-field="name"]');if(field){field.setCustomValidity("Bitte einen Namen eingeben.");field.reportValidity();field.setCustomValidity("");}return false}return true}
-function exportCSV(){if(!result)return;const {ps,annual,start}=result,quote=v=>'"'+String(v).replace(/"/g,'""')+'"';const rows=[["Jahr","Einmalanlagen","Sparraten",...ps.map(p=>p.name+" – Entnahmen"),"Wertzuwachs","Kapital Ende Jahr"],...annual.map(a=>[a.year,...[a.year===2026?start:a.oneOff,a.savings,...ps.map(p=>a.out[p.id]),a.growth,a.b].map(v=>String(roundHundred(v)))])];const blob=new Blob(["\ufeff"+rows.map(r=>r.map(quote).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="familienrente-flex-jahresuebersicht.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function exportCSV(){if(!result)return;const {headers,rows}=annualTable(result),quote=v=>'"'+String(v).replace(/"/g,'""')+'"';const lines=[headers,...rows.map(r=>[r[0],...r.slice(1).map(v=>Number(v).toFixed(2).replace(".",","))])];const blob=new Blob(["\ufeff"+lines.map(r=>r.map(quote).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="familienrente-flex-jahresuebersicht.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 // Use an in-app confirmation instead of native confirm(), which can be blocked in an embedded Site.
 let pendingConfirm=null,priorFocus=null;
 function showConfirm(title,message,action,label="Löschen"){
@@ -297,8 +347,8 @@ function init(){
   chartObserver.observe($("chart"));
  }else window.addEventListener("resize",()=>{if(result&&tab==="display")renderCapitalChart(result)});
  updateBasics();navigate(location.hash.slice(1)||"start",false);window.addEventListener("popstate",()=>navigate(location.hash.slice(1)||"start",false));window.addEventListener("resize",()=>{if(monthContext)positionMonthPopup()});
- document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(el.id==="rateExact"){state.rate=el.value===""?null:Math.min(20,num(el.value));renderResults()}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?(el.value===""?null:roundHundred(num(el.value))):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
- document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
+ document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el)}else if(el.id==="rateExact"){state.rate=el.value===""?null:Math.min(20,num(el.value));renderResults()}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?(el.value===""?null:roundCent(el.value)):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
+ document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(d.avdField||d.childField){updateAvdInput(el);if(el.tagName==="SELECT"||el.type==="checkbox")renderAll()}else if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
  document.addEventListener("click",e=>{
   if(e.target.id==="monthOverlay"){closeMonthPicker();return}
   const b=e.target.closest("button");if(!b)return;const d=b.dataset;
@@ -312,8 +362,11 @@ function init(){
   if(b.id==="toggleDrawer"){openDrawer(!drawerOpen);return}if(b.id==="closeDrawer"){openDrawer(false);return}
   if(b.id==="newParty"){if(!mainParty()?.name.trim()){navigate("start");return}currentExtra=null;extraStep=0;renderWizards();return}
   if(d.selectParty){currentExtra=Number(d.selectParty);extraStep=0;renderWizards();return}
-  if(d.next!==undefined){const i=Number(d.next),scope=d.scope;if(!allowStep(scope,i+1))return;if(i<5)setStep(scope,i+1);else navigate(scope==="start"?"parties":"display");return}
+  if(d.next!==undefined){const i=Number(d.next),scope=d.scope;if(!allowStep(scope,i+1))return;if(i<STEPS.length-1)setStep(scope,i+1);else navigate(scope==="start"?"parties":"display");return}
   if(d.step!==undefined){const i=Number(d.step);if(allowStep(d.scope,i))setStep(d.scope,i);return}
+  if(d.avdToggle){const p=find(state.parties,d.avdToggle);if(p){p.avd??={children:[]};p.avd.enabled=!p.avd.enabled;renderAll()}return}
+  if(d.avdChildAdd){const p=find(state.parties,d.avdChildAdd);if(p?.avd){(p.avd.children??=[]).push({id:"",from:null,to:null});renderAll()}return}
+  if(d.avdChildRemove!==undefined){const p=find(state.parties,d.party);if(p?.avd){p.avd.children.splice(Number(d.avdChildRemove),1);renderAll()}return}
   if(d.addRow){addRecord(d);return}if(d.removeRow){state[d.list]=state[d.list].filter(r=>r.id!==Number(d.removeRow));renderAll();return}
   if(d.toggleParty){const p=find(state.parties,d.toggleParty);if(p)p.active=!p.active;renderAll();return}
   if(d.deleteParty){requestDeleteParty(Number(d.deleteParty));return}
