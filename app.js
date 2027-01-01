@@ -1,0 +1,344 @@
+"use strict";
+const START=2027*12,BASE=START-1,MAX=2150*12+11,KEY="family-retirement-flex-v1";
+const MONTHS=["Jan","Feb","Mär","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez"];
+const COLORS=["#417dc2","#249b83","#bf862d","#8c6ab8","#ca616a","#298991","#8b9b36","#ae6842"];
+const STEPS=["Name","Geburtsmonat","Renteneintritt","Startkapital","Einzahlungen","Auszahlungen"];
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num=v=>Math.max(0,Number.isFinite(Number(v))?Number(v):0);
+const sum=a=>a.reduce((s,v)=>s+v,0);
+// Keep full calculation precision; round monetary displays and entered amounts down.
+const roundHundred=n=>{const v=Number(n);return Number.isFinite(v)?Math.floor(v/100+Number.EPSILON*Math.abs(v/100)*4)*100:0};
+const money=n=>new Intl.NumberFormat("de-DE",{style:"currency",currency:"EUR",minimumFractionDigits:0,maximumFractionDigits:0}).format(roundHundred(n));
+const year=t=>Number.isInteger(t)?Math.floor(t/12):null,mon=t=>Number.isInteger(t)?t%12:null,fmtMonth=t=>MONTHS[mon(t)]+" "+year(t);
+const FULL_MONTHS=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
+const fmtFullMonth=t=>Number.isInteger(t)?FULL_MONTHS[mon(t)]+" "+year(t):"–";
+const nowMonth=()=>new Date().getFullYear()*12+new Date().getMonth();
+const valid=q=>Number.isInteger(q.start)&&Number.isInteger(q.end)&&q.start>=START&&q.start<=q.end&&q.end<=MAX;
+const active=(q,t)=>valid(q)&&t>=q.start&&t<=q.end;
+const activeParties=s=>s.parties.filter(p=>p.active&&p.name.trim());
+const nextId=a=>Math.max(0,...a.map(p=>p.id))+1;
+const blank=()=>({rate:null,horizon:null,parties:[],assets:[],phases:[]});
+const ageYear=()=>new Date().getFullYear();
+function migrate(s){
+ if(!s||!Array.isArray(s.parties)||!Array.isArray(s.assets)||!Array.isArray(s.phases))return blank();
+ s.rate=Number.isFinite(s.rate)?s.rate:null;s.horizon=Number.isInteger(s.horizon)?s.horizon:null;
+ for(const p of s.parties){p.age??=null;p.birthDate??=null;p.retireAge??=null;p.retireMonths??=null;p.manualDate??=null;p.ageRef??=null;if(!Object.hasOwn(p,"manualYear"))p.manualYear=p.year??null;p.name=String(p.name??"");p.color=COLORS[(p.id-1)%COLORS.length];}
+ for(const a of s.assets){if(Number.isFinite(a.amount))a.amount=roundHundred(num(a.amount));a.kind??=a.date===BASE||a.dateYear===2026?"start":"deposit";if(a.kind==="start")a.date=BASE;}
+ for(const q of s.phases){if(Number.isFinite(q.amount))q.amount=roundHundred(num(q.amount));q.once??=false;}
+ return s;
+}
+let state=blank();try{state=migrate(JSON.parse(localStorage.getItem(KEY)))}catch{}
+let result=null,tab="start",currentExtra=null,startStep=0,extraStep=0;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));$("saved").textContent="Lokal gespeichert"}catch{$("saved").textContent="Nicht gespeichert"}}
+const mainParty=()=>state.parties[0]??null;
+const extras=()=>state.parties.slice(1);
+const find=(list,id)=>list.find(p=>p.id===Number(id));
+function createParty(){const id=nextId(state.parties),p={id,name:"",active:true,age:null,birthDate:null,retireAge:null,retireMonths:null,ageRef:null,manualDate:null,manualYear:null,retireDate:null,year:null,color:COLORS[(id-1)%COLORS.length]};state.parties.push(p);return p}
+function partyFor(scope,create=false){if(scope==="start")return mainParty()||(create?createParty():null);if(scope==="extra"){let p=find(extras(),currentExtra);if(!p&&create){if(!mainParty())createParty();p=createParty();currentExtra=p.id}return p||null}return find(state.parties,scope)}
+function computeRetirementDate(p){
+ if(Number.isInteger(p.manualDate))return p.manualDate;
+ if(Number.isInteger(p.manualYear))return null;
+ return Number.isInteger(p.birthDate)&&Number.isInteger(p.retireAge)?p.birthDate+p.retireAge*12+(p.retireMonths??0):null;
+}
+function computeYear(p){
+ const date=computeRetirementDate(p);if(Number.isInteger(date))return year(date);
+ return Number.isInteger(p.manualYear)?p.manualYear:Number.isInteger(p.age)&&Number.isInteger(p.retireAge)?(p.ageRef??ageYear())+p.retireAge-p.age:null;
+}
+function updateYear(p){
+ if(Number.isInteger(p.birthDate)){p.age=Math.max(0,Math.floor((nowMonth()-p.birthDate)/12));p.ageRef=ageYear();}
+ p.retireDate=computeRetirementDate(p);p.year=computeYear(p);
+}
+function ageText(p){
+ if(!p)return "–";
+ if(Number.isInteger(p.birthDate)){const n=Math.max(0,nowMonth()-p.birthDate),y=Math.floor(n/12),m=n%12;return y+" Jahre"+(m?", "+m+" Monat"+(m===1?"":"e"):"")}
+ return Number.isInteger(p.age)?p.age+" Jahre (bisherige Angabe)":"–";
+}
+function retirementText(p){return Number.isInteger(p?.retireDate)?fmtFullMonth(p.retireDate):Number.isInteger(p?.year)?p.year+" · Monat offen":"–"}
+state.parties.forEach(updateYear);
+const opts=(a,b,selected,placeholder="Bitte wählen")=>'<option value="" '+(selected==null?"selected":"")+'>'+placeholder+'</option>'+Array.from({length:b-a+1},(_,i)=>a+i).map(y=>'<option value="'+y+'" '+(y===selected?"selected":"")+'>'+y+'</option>').join("");
+const val=v=>esc(v??"");
+const scopeAttr=(scope,p)=>' data-scope="'+scope+'"'+(p?' data-party="'+p.id+'"':'');
+function partyInput(p,scope,k,label,type="text",attributes=""){const v=p?.[k];return '<label>'+label+'<input '+scopeAttr(scope,p)+' data-party-field="'+k+'" type="'+type+'" '+attributes+' value="'+val(v)+'"></label>'}
+function monthField({id,label,value,min,max,hint=null,attrs=""}){
+ const display=Number.isInteger(value)?fmtFullMonth(value):Number.isInteger(hint)?hint+" · Monat ergänzen":"Monat und Jahr auswählen";
+ return '<div class="month-field"><span class="month-field-label">'+esc(label)+'</span><button type="button" class="month-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="'+esc(label+": "+display)+'" data-month-picker="'+id+'" data-value="'+val(value)+'" data-min="'+min+'" data-max="'+max+'" data-hint="'+val(hint)+'" '+attrs+'><span class="month-trigger-text '+(Number.isInteger(value)?"":"placeholder")+'">'+esc(display)+'</span><span class="calendar-icon" aria-hidden="true"></span></button></div>';
+}
+let monthContext=null;
+function positionMonthPopup(){
+ if(!monthContext)return;
+ const popup=$("monthPopup"),r=monthContext.trigger.getBoundingClientRect?.();if(!r)return;
+ const w=popup.offsetWidth,h=popup.offsetHeight,vw=window.innerWidth,vh=window.innerHeight;
+ popup.style.left=Math.max(8,Math.min(vw-w-8,r.left))+"px";
+ const below=r.bottom+8,above=r.top-h-8;popup.style.top=Math.max(8,Math.min(vh-h-8,below+h<=vh-8?below:above>=8?above:below))+"px";
+}
+function renderMonthPopup(){
+ const c=monthContext;if(!c)return;
+ const minYear=year(c.min),maxYear=year(c.max);
+ $("monthYear").innerHTML=Array.from({length:maxYear-minYear+1},(_,i)=>minYear+i).map(y=>'<option value="'+y+'" '+(y===c.year?"selected":"")+'>'+y+'</option>').join("");
+ $("monthPrev").disabled=c.year<=minYear;$("monthNext").disabled=c.year>=maxYear;
+ $("monthGrid").innerHTML=MONTHS.map((m,i)=>{
+  const t=c.year*12+i,selected=c.value===t;
+  return '<button type="button" class="month-option'+(selected?" selected":"")+'" data-pick-month="'+i+'" aria-label="'+esc(fmtFullMonth(t))+'" aria-pressed="'+selected+'" '+(t<c.min||t>c.max?"disabled":"")+'>'+m+'</button>'
+ }).join("");
+ $("clearMonth").hidden=c.value===null&&!Number.isInteger(c.hint);
+ positionMonthPopup();
+}
+function openMonthPicker(trigger){
+ const d=trigger.dataset,min=Number(d.min),max=Number(d.max),value=d.value===""||d.value==null?null:Number(d.value),hint=d.hint===""||d.hint==null?null:Number(d.hint);
+ const y=Math.min(year(max),Math.max(year(min),Number.isInteger(value)?year(value):Number.isInteger(hint)?hint:Math.min(year(max),Math.max(year(min),ageYear()))));
+ monthContext={trigger,data:{...d},min,max,value,hint,year:y};
+ trigger.setAttribute("aria-expanded","true");
+ $("monthPopupTitle").textContent=trigger.getAttribute?.("aria-label")?.split(":")[0]||"Monat und Jahr auswählen";
+ $("monthOverlay").hidden=false;
+ renderMonthPopup();$("monthYear").focus();
+}
+function closeMonthPicker(restore=true){
+ const trigger=monthContext?.trigger;monthContext=null;$("monthOverlay").hidden=true;
+ if(trigger){trigger.setAttribute("aria-expanded","false");if(restore&&trigger.isConnected)trigger.focus()}
+}
+function applyMonth(value){
+ const c=monthContext;if(!c)return;
+ if(value!==null&&(!Number.isInteger(value)||value<c.min||value>c.max))return;
+ const d=c.data;
+ if(d.partyDate){
+  const p=targetParty(d,true);if(!p)return;
+  p[d.partyDate]=value;
+  if(d.partyDate==="birthDate"&&value===null){p.age=null;p.ageRef=null}
+  if(d.partyDate==="manualDate")p.manualYear=null;
+  updateYear(p);
+ }else if(d.list&&d.row&&d.date){
+  const q=find(state[d.list],d.row);if(!q)return;
+  const k=d.date;q[k]=value;q[k+"Year"]=year(value);q[k+"Month"]=mon(value);
+  if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth}
+ }
+ const id=d.monthPicker;closeMonthPicker(false);renderAll();
+ document.querySelector('[data-month-picker="'+id+'"]')?.focus();
+}
+
+function personalFields(p,scope,k){
+ if(k===0)return partyInput(p,scope,"name","Name der Person oder Partei","text",'maxlength="60" placeholder="Name eingeben" autocomplete="off"');
+ const attrs=scopeAttr(scope,p);
+ if(k===1)return monthField({id:scope+"-birth",label:"Geburtsmonat und Geburtsjahr",value:p?.birthDate,min:1900*12,max:nowMonth(),hint:null,attrs:attrs+' data-party-date="birthDate"'})+
+ '<div class="computed"><span>Aktuelles Alter</span><strong>'+esc(ageText(p))+'</strong></div>'+
+ '<p class="input-note">Wähle deinen Geburtsmonat und das Geburtsjahr. Ein genauer Geburtstag ist nicht erforderlich.</p>';
+ return partyInput(p,scope,"retireAge","Gewünschtes Rentenalter (Jahre)","number",'min="0" max="120" step="1" placeholder="Rentenalter eingeben"')+
+ partyInput(p,scope,"retireMonths","Zusätzliche Monate (optional)","number",'min="0" max="11" step="1" placeholder="Monate eingeben"')+
+ '<div class="computed"><span>Voraussichtlicher Renteneintritt</span><strong data-computed="'+scope+'" '+(p?'data-party="'+p.id+'"':'')+'>'+esc(retirementText(p))+'</strong></div>'+
+ '<p class="input-note">Rechnerischer Eintritt im Monat, in dem das gewünschte Rentenalter erreicht wird. Keine gesetzliche Rentenberechnung.</p>'+
+ monthField({id:scope+"-retirement",label:"Konkreter Rentenmonat (optional, überschreibt Berechnung)",value:p?.manualDate,min:1900*12,max:MAX,hint:p?.manualYear,attrs:attrs+' data-party-date="manualDate"'});
+}
+function dateField(row,k,label,list,scope){
+ const t=row[k],hint=!Number.isInteger(t)&&Number.isInteger(row[k+"Year"])?row[k+"Year"]:null;
+ return monthField({id:scope+"-"+list+"-"+row.id+"-"+k,label,value:t,min:START,max:MAX,hint,attrs:'data-list="'+list+'" data-row="'+row.id+'" data-date="'+k+'"'});
+}
+function recordHtml(row,i,list,kind,scope){
+ const recurring=kind==="in"||kind==="out",start=kind==="start",title=start?"Kapitalbaustein":recurring?"Regelmäßige "+(kind==="in"?"Einzahlung":"Auszahlung"):kind==="deposit"?"Einmalige Einzahlung":"Einmalige Auszahlung";
+ let html='<div class="record"><div class="record-top"><strong>'+title+' '+(i+1)+'</strong><button class="icon-button" data-remove-row="'+row.id+'" data-list="'+list+'" aria-label="Eintrag entfernen">×</button></div>';
+ if(list==="assets")html+='<label>Bezeichnung (optional)<input type="text" maxlength="100" data-row="'+row.id+'" data-list="assets" data-row-field="name" value="'+val(row.name)+'" placeholder="Bezeichnung"></label>';
+ html+='<label>'+(recurring?"Monatlicher Betrag (€)":"Betrag (€)")+'<input type="number" step="100" min="0" data-row="'+row.id+'" data-list="'+list+'" data-row-field="amount" value="'+val(row.amount)+'" placeholder="Betrag eingeben"></label>';
+ if(recurring)html+='<div class="dates">'+dateField(row,"start","Von",list,scope)+dateField(row,"end","Bis",list,scope)+'</div>';
+ else if(!start)html+=dateField(row,list==="assets"?"date":"start","Zeitpunkt",list,scope);
+ if(recurring&&valid(row)&&Number.isFinite(row.amount))html+='<p class="phaseinfo" data-row-info="'+row.id+'">'+(row.end-row.start+1)+' Monate · '+money((row.end-row.start+1)*row.amount)+' geplant</p>';
+ else if(recurring)html+='<p class="phaseinfo" data-row-info="'+row.id+'"></p>';
+ return html+'</div>';
+}
+const groups={
+ start:{title:"Startkapital",button:"+ Kapitalbaustein",list:"assets",filter:a=>a.kind==="start"},
+ deposit:{title:"Einmalige Einzahlungen",button:"+ Einmalige Einzahlung",list:"assets",filter:a=>a.kind==="deposit"},
+ in:{title:"Regelmäßige Einzahlungen",button:"+ Sparphase",list:"phases",filter:q=>q.type==="in"&&!q.once},
+ out:{title:"Regelmäßige Auszahlungen",button:"+ Entnahmephase",list:"phases",filter:q=>q.type==="out"&&!q.once},
+ payout:{title:"Einmalige Auszahlungen",button:"+ Einmalige Auszahlung",list:"phases",filter:q=>q.type==="out"&&q.once}
+};
+function recordGroup(p,scope,kind){
+ const g=groups[kind],rows=p?state[g.list].filter(r=>r.party===p.id&&g.filter(r)):[];
+ return '<div class="record-group"><div class="group-header"><h3>'+g.title+'</h3><button class="small" '+scopeAttr(scope,p)+' data-add-row="'+kind+'">'+g.button+'</button></div>'+(rows.map((r,i)=>recordHtml(r,i,g.list,kind,scope)).join("")||'<p class="empty">Keine Einträge angelegt.</p>')+'</div>';
+}
+function stepContent(p,scope,step){
+ if(step<3)return personalFields(p,scope,step);
+ if(step===3)return '<p class="input-note">Startkapital wird zum Dezember 2026 in den gemeinsamen Topf eingebracht. Du kannst mehrere Bausteine erfassen oder diesen Schritt überspringen.</p>'+recordGroup(p,scope,"start");
+ if(step===4)return recordGroup(p,scope,"in")+recordGroup(p,scope,"deposit");
+ return recordGroup(p,scope,"out")+recordGroup(p,scope,"payout");
+}
+const descriptions=["Wie soll die Partei in der Planung heißen?","Wähle deinen Geburtsmonat und das Geburtsjahr.","Berechne den geplanten Renteneintritt.","Erfasse das bereits vorhandene Vermögen.","Lege regelmäßige und einmalige Einzahlungen fest.","Plane regelmäßige und einmalige Auszahlungen."];
+function wizardHtml(p,scope,step){
+ const title=scope==="start"?"Hauptpartei":p?.name||"Neue Partei";
+ return '<div class="wizard"><nav class="panel steps" aria-label="Formularschritte">'+STEPS.map((name,i)=>'<button class="step-button '+(i<step?"done":"")+'" '+scopeAttr(scope,p)+' data-step="'+i+'" '+(i===step?'aria-current="step"':'')+' '+(i>0&&!p?.name.trim()?"disabled":"")+'><span class="step-num">'+(i+1)+'</span>'+name+'</button>').join("")+'</nav><section class="panel wizard-form"><div class="form-heading"><p>'+esc(title)+'</p><h2>'+STEPS[step]+'</h2><p>'+descriptions[step]+'</p></div><div class="fields">'+stepContent(p,scope,step)+'</div><div class="wizard-footer"><button class="secondary" '+scopeAttr(scope,p)+' data-step="'+(step-1)+'" '+(step===0?"disabled":"")+'>Zurück</button><span class="step-progress">Schritt '+(step+1)+' von '+STEPS.length+'</span><button class="primary" '+scopeAttr(scope,p)+' data-next="'+step+'">'+(step===5?(scope==="start"?"Weitere Parteien":"Zur Anzeige"):"Weiter")+'</button></div></section></div>';
+}
+function renderPartyCards(){
+ $("partyCards").innerHTML=extras().map(p=>'<button class="party-card '+(p.id===currentExtra?"selected":"")+'" data-select-party="'+p.id+'"><span class="dot" style="background:'+p.color+'"></span><div><strong>'+esc(p.name||"Neue Partei")+'</strong><small>'+(p.active?"Aktiv":"Pausiert")+(p.year?" · Rente "+esc(retirementText(p)):"")+'</small></div></button>').join("");
+}
+function renderWizards(){
+ $("startWizard").innerHTML=wizardHtml(mainParty(),"start",startStep);
+ renderPartyCards();
+ const p=partyFor("extra");
+ $("partyWizard").innerHTML=wizardHtml(p,"extra",extraStep)+(p?'<div style="max-width:1070px;display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="secondary" data-toggle-party="'+p.id+'">'+(p.active?"Partei pausieren":"Partei aktivieren")+'</button><button class="danger-outline" data-delete-party="'+p.id+'">Partei löschen</button></div>':"");
+}
+function renderDrawer(){
+ const currentOpen=new Set(Array.from($("drawerContent").querySelectorAll("details[open]")).map(d=>d.dataset.detail));
+ const first=!$("drawerContent").innerHTML;
+ $("drawerContent").innerHTML=state.parties.length?state.parties.map(p=>{
+ const scope=String(p.id),sub=(id,title,body)=>'<details class="drawer-section" data-detail="'+p.id+'-'+id+'" '+(currentOpen.has(p.id+"-"+id)?"open":"")+'><summary>'+title+'</summary><div>'+body+'</div></details>';
+ return '<details class="drawer-party" data-detail="p'+p.id+'" '+(currentOpen.has("p"+p.id)||(first&&p===mainParty())?"open":"")+'><summary><span class="dot" style="background:'+p.color+'"></span> <span data-party-label="'+p.id+'">'+esc(p.name||"Neue Partei")+'</span>'+(p.active?"":" (pausiert)")+'</summary><div class="drawer-inner">'+sub("person","Name, Alter und Renteneintritt",personalFields(p,scope,0)+personalFields(p,scope,1)+personalFields(p,scope,2))+sub("capital","Startkapital",recordGroup(p,scope,"start"))+sub("in","Einzahlungen",recordGroup(p,scope,"in")+recordGroup(p,scope,"deposit"))+sub("out","Auszahlungen",recordGroup(p,scope,"out")+recordGroup(p,scope,"payout"))+(p===mainParty()?"":'<div class="party-actions"><button class="secondary" data-toggle-party="'+p.id+'">'+(p.active?"Partei pausieren":"Partei aktivieren")+'</button><button class="danger-outline" data-delete-party="'+p.id+'">Partei löschen</button></div>')+'</div></details>'
+ }).join(""):'<p class="empty">Noch keine Parteien erfasst.</p><button class="primary" data-tab="start">Zur Erfassung</button>';
+}
+function plannedTotal(p,kind){
+ const rs=state.phases.filter(q=>q.party===p.id&&q.type===kind&&valid(q)&&Number.isFinite(q.amount));
+ return sum(rs.map(q=>(q.end-q.start+1)*q.amount));
+}
+function renderSummary(){
+ const ps=activeParties(state);
+ $("partySummary").innerHTML=ps.length?ps.map(p=>{
+ const assets=state.assets.filter(a=>a.party===p.id&&Number.isFinite(a.amount)&&Number.isInteger(a.date)),capital=sum(assets.filter(a=>a.kind==="start").map(a=>a.amount)),one=sum(assets.filter(a=>a.kind==="deposit").map(a=>a.amount));
+ return '<div class="summary-card"><h3><i class="dot" style="background:'+p.color+'"></i>'+esc(p.name)+'</h3><dl>'+[["Geburtsmonat",fmtFullMonth(p.birthDate)],["Alter",ageText(p)],["Renteneintritt",retirementText(p)],["Startkapital",money(capital)],["Einzahlungen geplant",money(one+plannedTotal(p,"in"))],["Auszahlungen geplant",money(plannedTotal(p,"out"))]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join("")+'</dl>'+(p===mainParty()?"":'<button class="danger-outline summary-delete" data-delete-party="'+p.id+'">Partei löschen</button>')+'</div>'
+ }).join(""):'<p class="empty">Noch keine Familienpartei erfasst.</p>';
+}
+function hasIncomplete(){
+ const ids=new Set(activeParties(state).map(p=>p.id));return state.assets.some(a=>ids.has(a.party)&&(!Number.isInteger(a.date)||!Number.isFinite(a.amount)))||state.phases.some(a=>ids.has(a.party)&&(!valid(a)||!Number.isFinite(a.amount)));
+}
+function renderResults(){
+ renderSummary();
+ const ready=Number.isFinite(state.rate)&&Number.isInteger(state.horizon)&&state.horizon>=2027&&state.horizon<=2150&&activeParties(state).length>0;
+ $("csv").disabled=!ready;
+ $("annualEmpty").hidden=ready;
+ $("annualNotice").hidden=!ready||!hasIncomplete();$("annualNotice").textContent="Unvollständige oder ungültige Einträge werden noch nicht berücksichtigt.";
+ if(!ready){
+  result=null;
+  $("chartSubtitle").textContent="Vermögen zum Jahresende · nominal, vor Steuern";
+  $("metrics").innerHTML=["Startkapital Dez. 2026","Zusätzliche Einmalanlagen","Auszahlungen gesamt","Restkapital"].map((l,i)=>'<div class="metric '+(i===3?"primary":"")+'"><small>'+l+'</small><strong>–</strong></div>').join("");
+  for(const id of ["legend","status","milestones","payments","yearHead","yearRows"])$(id).innerHTML="";
+  const message="Bitte mindestens eine Partei, jährliche Rendite und Berechnungsende eingeben.";
+  for(const id of ["chart","timeline","balance"])$(id).innerHTML='<p class="empty-state">'+message+'</p>';
+  $("annualEmpty").innerHTML=message+' <button class="text-button" data-tab="display">Zur Anzeige</button>';
+ }else{
+  result=calculate(state);const {start,oneOff,totalOut,b,end}=result;
+  $("metrics").innerHTML=[["Startkapital Dez. 2026",money(start)],["Zusätzliche Einmalanlagen",money(oneOff)],["Auszahlungen gesamt",money(totalOut)],["Restkapital Ende "+end,money(b)]].map(([l,v],i)=>'<div class="metric '+(i===3?"primary":"")+'"><small>'+l+'</small><strong>'+v+'</strong></div>').join("");
+  renderCharts();
+ }
+ save();
+}
+function renderAll(){renderWizards();renderDrawer();renderResults()}
+function updateBasics(){ $("rateExact").value=state.rate??"";$("horizon").innerHTML=opts(2027,2150,state.horizon) }
+function navigate(target,hash=true){
+ closeMonthPicker(false);
+ if(!["start","parties","display","annual"].includes(target))target="start";tab=target;if(target!=="display")openDrawer(false);
+ for(const key of ["start","parties","display","annual"]){$("view-"+key).hidden=key!==target;}
+ for(const b of $("nav").querySelectorAll("button")){if(b.dataset.tab===target)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")}
+ if(target==="parties"&&currentExtra==null&&extras().length){currentExtra=extras()[0].id;extraStep=0}
+ renderAll();if(hash&&location.hash!=="#"+target)history.pushState(null,"","#"+target);
+ window.scrollTo({top:0,behavior:"instant"});
+}
+let drawerOpen=false;
+function openDrawer(open){
+ drawerOpen=!!open;$("analysisLayout").classList.toggle("open",drawerOpen);
+ $("drawer").setAttribute("aria-hidden",String(!drawerOpen));
+ if(drawerOpen){$("drawer").removeAttribute("inert");renderDrawer()}else $("drawer").setAttribute("inert","");
+ $("toggleDrawer").setAttribute("aria-expanded",String(drawerOpen));
+ $("toggleDrawer").setAttribute("aria-label",drawerOpen?"Schnellzugriff schließen":"Schnellzugriff öffnen");
+}
+function targetParty(d,create=false){return d.party?find(state.parties,d.party):partyFor(d.scope,create)}
+function updatePartyInput(el){
+ const d=el.dataset,p=targetParty(d,true);if(!p)return;
+ if(d.partyField==="name"){p.name=el.value;for(const label of document.querySelectorAll('[data-party-label="'+p.id+'"]'))label.textContent=p.name||"Neue Partei";}
+ else {const n=Number(el.value);p[d.partyField]=el.value===""||!Number.isFinite(n)||n<Number(el.min)||n>Number(el.max)?null:Math.trunc(n);if(d.partyField==="age")p.ageRef=ageYear();}
+ updateYear(p);
+ for(const label of document.querySelectorAll("[data-computed]")){if(label.dataset.party===String(p.id)||label.dataset.computed===d.scope)label.textContent=retirementText(p)}
+ for(const b of document.querySelectorAll('.step-button[data-scope="'+d.scope+'"]'))if(Number(b.dataset.step)>0)b.disabled=!p.name.trim();
+ renderPartyCards();renderResults();
+}
+function addRecord(d){
+ const p=targetParty(d,true);if(!p)return;
+ const kind=d.addRow,list=groups[kind].list,id=nextId(state[list]);
+ if(list==="assets")state.assets.push({id,party:p.id,kind,name:"",date:kind==="start"?BASE:null,amount:null});
+ else state.phases.push({id,party:p.id,type:kind==="in"?"in":"out",once:kind==="payout",start:null,end:null,amount:null});
+ renderAll();
+}
+function updateRowInfo(q){for(const node of document.querySelectorAll('[data-row-info="'+q.id+'"]'))node.textContent=valid(q)&&Number.isFinite(q.amount)?(q.end-q.start+1)+" Monate · "+money((q.end-q.start+1)*q.amount)+" geplant":""}
+function updateDate(el){
+ const d=el.dataset,q=find(state[d.list],d.row);if(!q)return;const k=d.date,yk=k+"Year",mk=k+"Month";
+ q[yk]=q[yk]??year(q[k]);q[mk]=q[mk]??mon(q[k]);q[d.part==="month"?mk:yk]=el.value===""?null:Number(el.value);
+ q[k]=q[yk]===null||q[mk]===null?null:q[yk]*12+q[mk];if(q.once){q.end=q.start;q.endYear=q.startYear;q.endMonth=q.startMonth;}
+ if(d.list==="phases")updateRowInfo(q);renderResults();
+}
+function setStep(scope,step){step=Math.max(0,Math.min(5,step));if(scope==="start")startStep=step;else extraStep=step;renderWizards();renderDrawer();renderResults()}
+function allowStep(scope,to){const p=partyFor(scope);if(to>0&&!p?.name.trim()){const field=document.querySelector('[data-scope="'+scope+'"][data-party-field="name"]');if(field){field.setCustomValidity("Bitte einen Namen eingeben.");field.reportValidity();field.setCustomValidity("");}return false}return true}
+function exportCSV(){if(!result)return;const {ps,annual,start}=result,quote=v=>'"'+String(v).replace(/"/g,'""')+'"';const rows=[["Jahr","Einmalanlagen","Sparraten",...ps.map(p=>p.name+" – Entnahmen"),"Wertzuwachs","Kapital Ende Jahr"],...annual.map(a=>[a.year,...[a.year===2026?start:a.oneOff,a.savings,...ps.map(p=>a.out[p.id]),a.growth,a.b].map(v=>String(roundHundred(v)))])];const blob=new Blob(["\ufeff"+rows.map(r=>r.map(quote).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="familienrente-flex-jahresuebersicht.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+// Use an in-app confirmation instead of native confirm(), which can be blocked in an embedded Site.
+let pendingConfirm=null,priorFocus=null;
+function showConfirm(title,message,action,label="Löschen"){
+ priorFocus=document.activeElement;pendingConfirm=action;
+ $("confirmTitle").textContent=title;$("confirmMessage").textContent=message;$("acceptConfirm").textContent=label;
+ $("confirmOverlay").hidden=false;
+ document.querySelector("header")?.setAttribute("inert","");document.querySelector("main")?.setAttribute("inert","");
+ $("cancelConfirm").focus();
+}
+function closeConfirm(){
+ const focus=priorFocus;pendingConfirm=null;priorFocus=null;
+ $("confirmOverlay").hidden=true;
+ document.querySelector("header")?.removeAttribute("inert");document.querySelector("main")?.removeAttribute("inert");
+ if(focus?.isConnected)focus.focus();
+}
+function deleteExtraParty(id){
+ const p=find(state.parties,id);
+ if(!p||p===mainParty())return;
+ state.parties=state.parties.filter(q=>q.id!==id);
+ state.assets=state.assets.filter(q=>q.party!==id);
+ state.phases=state.phases.filter(q=>q.party!==id);
+ if(currentExtra===id){currentExtra=extras()[0]?.id??null;extraStep=0}
+ renderAll();
+}
+function requestDeleteParty(id){
+ const p=find(state.parties,id);if(!p||p===mainParty())return;
+ showConfirm("Partei löschen?",'„'+(p.name||"Neue Partei")+'“ wird mit allen zugehörigen Kapitalbausteinen, Ein- und Auszahlungen aus der Planung entfernt.',()=>deleteExtraParty(id));
+}
+function init(){
+ if(typeof ResizeObserver!=="undefined"){
+  const chartObserver=new ResizeObserver(()=>{const width=$("chart").clientWidth;if(result&&tab==="display"&&width>0&&Math.abs(width-lastCapitalWidth)>2)renderCapitalChart(result)});
+  chartObserver.observe($("chart"));
+ }else window.addEventListener("resize",()=>{if(result&&tab==="display")renderCapitalChart(result)});
+ updateBasics();navigate(location.hash.slice(1)||"start",false);window.addEventListener("popstate",()=>navigate(location.hash.slice(1)||"start",false));window.addEventListener("resize",()=>{if(monthContext)positionMonthPopup()});
+ document.addEventListener("input",e=>{const el=e.target,d=el.dataset;if(el.id==="rateExact"){state.rate=el.value===""?null:Math.min(20,num(el.value));renderResults()}else if(d.partyField){updatePartyInput(el)}else if(d.rowField){const q=find(state[d.list],d.row);if(!q)return;q[d.rowField]=d.rowField==="amount"?(el.value===""?null:roundHundred(num(el.value))):el.value;if(d.list==="phases")updateRowInfo(q);renderResults()}});
+ document.addEventListener("change",e=>{const el=e.target,d=el.dataset;if(el.id==="horizon"){state.horizon=el.value===""?null:Number(el.value);renderResults()}else if(el.id==="monthYear"&&monthContext){monthContext.year=Number(el.value);renderMonthPopup()}else if(d.date)updateDate(el);else if(el.id==="rateExact")el.value=state.rate??"";else if(d.partyField){const p=targetParty(d);if(p&&d.partyField!=="name")el.value=p[d.partyField]??""}else if(d.rowField&&d.rowField==="amount"){const q=find(state[d.list],d.row);if(q)el.value=q.amount??""}});
+ document.addEventListener("click",e=>{
+  if(e.target.id==="monthOverlay"){closeMonthPicker();return}
+  const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+  if(d.monthPicker){openMonthPicker(b);return}
+  if(b.id==="monthPrev"&&monthContext){monthContext.year--;renderMonthPopup();return}
+  if(b.id==="monthNext"&&monthContext){monthContext.year++;renderMonthPopup();return}
+  if(d.pickMonth!==undefined&&monthContext){applyMonth(monthContext.year*12+Number(d.pickMonth));return}
+  if(b.id==="clearMonth"){applyMonth(null);return}
+  if(b.id==="closeMonth"){closeMonthPicker();return}
+  if(d.tab){navigate(d.tab);return}
+  if(b.id==="toggleDrawer"){openDrawer(!drawerOpen);return}if(b.id==="closeDrawer"){openDrawer(false);return}
+  if(b.id==="newParty"){if(!mainParty()?.name.trim()){navigate("start");return}currentExtra=null;extraStep=0;renderWizards();return}
+  if(d.selectParty){currentExtra=Number(d.selectParty);extraStep=0;renderWizards();return}
+  if(d.next!==undefined){const i=Number(d.next),scope=d.scope;if(!allowStep(scope,i+1))return;if(i<5)setStep(scope,i+1);else navigate(scope==="start"?"parties":"display");return}
+  if(d.step!==undefined){const i=Number(d.step);if(allowStep(d.scope,i))setStep(d.scope,i);return}
+  if(d.addRow){addRecord(d);return}if(d.removeRow){state[d.list]=state[d.list].filter(r=>r.id!==Number(d.removeRow));renderAll();return}
+  if(d.toggleParty){const p=find(state.parties,d.toggleParty);if(p)p.active=!p.active;renderAll();return}
+  if(d.deleteParty){requestDeleteParty(Number(d.deleteParty));return}
+  if(b.id==="cancelConfirm"){closeConfirm();return}
+  if(b.id==="acceptConfirm"){const action=pendingConfirm;closeConfirm();if(action)action();return}
+  if(b.id==="reset"){showConfirm("Planung zurücksetzen?","Alle Eingaben löschen und mit einer leeren Planung beginnen?",()=>{state=blank();startStep=extraStep=0;currentExtra=null;updateBasics();openDrawer(false);navigate("start")},"Zurücksetzen");return}
+  if(b.id==="csv")exportCSV()
+ });
+ document.addEventListener("keydown",e=>{
+  if(!$("confirmOverlay").hidden){
+   if(e.key==="Escape"){e.preventDefault();closeConfirm()}
+   else if(e.key==="Tab"){e.preventDefault();(document.activeElement===$("cancelConfirm")?$("acceptConfirm"):$("cancelConfirm")).focus()}
+   return
+  }
+  if(monthContext){
+   if(e.key==="Escape"){e.preventDefault();closeMonthPicker();return}
+   if(e.key==="Tab"){
+    const focusable=Array.from($("monthPopup").querySelectorAll("button:not(:disabled):not([hidden]),select:not(:disabled)"));
+    const first=focusable[0],last=focusable[focusable.length-1];
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}
+   }
+   return
+  }
+  if(e.key==="Escape"&&drawerOpen)openDrawer(false)
+ });
+}
+if(typeof document!=="undefined")init();

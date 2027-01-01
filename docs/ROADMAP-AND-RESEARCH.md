@@ -1,0 +1,61 @@
+# Retirement Calculator – Roadmap und Open-Source-Recherche
+Stand: 01.01.2027
+
+## Entscheidung und Status
+Die bisherige Version 7 wird ohne Funktionsausbau zu GitHub Pages migriert. Die bestehende Sites-Instanz bleibt unverändert. Erweiterungen erst nach Evaluierung der Alternativen.
+Die Erweiterungen sind vorgemerkt, nicht automatisch terminiert. Ziel: möglichst wenig Eigenentwicklung, nachvollziehbare monatliche Berechnung für deutsche Haushalte, FLOSS, Datenschutz und Wartbarkeit.
+
+## P0 – Open-Source-Evaluierung (als Nächstes)
+### Kandidaten
+- RetireGolden (AGPL-3.0-only): https://github.com/RetireGolden/RetireGolden – browserbasierte Haushaltsplanung, Szenarien und Monte Carlo. Separaten TypeScript-Rechenkern auf Wiederverwendbarkeit prüfen. Jahresmodell und US-Steuerlogik sind Hürden.
+- okama-planner (MIT): https://github.com/mbk-dev/okama-planner – monatliche Haushaltszahlungsströme, Ziele, Monte Carlo, Python. Prüfen, ob ein Backend auf einem eigenen VPS sinnvoller ist als eine statische Browser-App.
+- driftcurve (Apache-2.0): https://github.com/imjoebond/driftcurve – mehrere Personen und unterschiedliche Rentenbeginne, Simulation und Entnahmestrategien. Junges Projekt mit US-Fokus; Monatsgenauigkeit prüfen.
+- Wealthfolio (AGPL-3.0): https://github.com/wealthfolio/wealthfolio – umfangreiche Vermögensverwaltung, Self-Hosting auch ARM64, Ruhestandsplanung. Dokumentierte Einschränkung: Einzelpersonenmodell, pauschale effektive Steuersätze. Als Dashboard- und Architekturvorbild, nicht als unmittelbarer Ersatz.
+  Dokumentation: https://wealthfolio.ai/docs/guide/retirement-planning/
+- Ledgr (MIT): https://github.com/smdion/PersonalFinanceImproved – umfassende Haushaltsfinanzen, Vergleichsszenarien; US-Steuerlogik und größere Anwendung. Sekundärer Kandidat.
+- Finanzfluss (AGPL-3.0): https://github.com/finanzfluss/calculators – spezialisierte Rechenmodule, insbesondere avDepot, avDepotSimulator, riesterOrAvDepot. Kein bestätigter vollständiger Familienplaner; Integrationskandidat.
+- FiSim: https://www.fisim.de/ – deutsche Altersvorsorge-/Steuersimulation als fachlicher Vergleich. Keine verifizierte Open-Source-Lizenz/Codebasis; nicht übernehmen.
+
+### Abnahmetest für alle ernsthaften Kandidaten
+Ein gemeinsamer synthetischer Testhaushalt mit drei Personen, unterschiedlichen Geburts- und Rentenmonaten, gemeinsamem Kapital und individuellen Depots. Enthält laufende Ein-/Auszahlungen, einmalige Ein-/Auszahlungen, zeitliche Unterbrechungen, Steuern, Renten und ggf. AVD. Erst bei 0 % Rendite die monatlichen Salden exakt gegen eine unabhängige Referenzrechnung prüfen, danach Zinseszins, Inflation und Entnahmephasen. Keine Doppelzählung bei Transfers oder Rentenauszahlungen. Unveränderte flankierende Anforderungen: leere Startfelder, Monats-/Jahrespicker, Partei löschbar, Live-Parameter, Jahresübersicht und verständliche Grafik.
+Weitere Kriterien: Lizenz und Abhängigkeiten, Tests und Wartung, eigenständiger Build, Offline-/Self-Hosting-Fähigkeit (ARM64 falls Backend), Export/Import, deutsche Steuer- und Förderlogik, monatliche Auflösung, nachvollziehbare Rechenmethodik.
+Keine personenbezogenen Daten in fremde Demo-Apps eingeben.
+
+### Entscheidungstor
+A: Übernahme eines bestehenden Projekts, wenn Kernanforderungen erfüllt sind.
+B: Rechenkern eines Projekts übernehmen und eigene Oberfläche beibehalten.
+C: Bestehende eigene Anwendung modularisieren und ausschließlich geeignete Spezialbibliotheken integrieren.
+Vor einer Entscheidung tatsächlichen Code, Lizenz, Testfälle und Laufzeitverhalten prüfen. Recherche allein reicht nicht. Keine Lizenzfreiheit allein aus einem öffentlichen Repository ableiten. Bei AGPL die Pflichten für abgeleitete/vernetzt bereitgestellte Software vor Umsetzung prüfen.
+
+## P1 – Kernarchitektur und Datenmodell (wartet auf P0)
+- Rechenkern von Oberfläche trennen, deterministische und reproduzierbare Monatsrechnung.
+- Mehrere Personen, individuelle und gemeinsame Vermögenstöpfe, flexible Cashflows, Transfers, Szenarien.
+- Berechnungen intern genau; Darstellung wie gewünscht auf volle 100 EUR abrunden. Keine Rundungsfehler in Folgemonaten.
+- Versioniertes JSON-Datenmodell, Import/Export, automatisiertes Testset.
+
+## P2 – Bedienbarkeit (wartet auf P0)
+- Einfache und erweiterte Ansicht; schrittweiser Einstieg ohne vorgefüllte Standardwerte.
+- Dashboard mit Kapital zur Rente, mittlerer Versorgungslücke und Reichweite; Parameter und Annahmen verständlich kennzeichnen.
+- Live-Sidebar, verständliche Diagramme mit Jahres-Tooltip, Ereignismarkierungen, nominal/real umschaltbar, getrennte Jahresübersicht.
+- Szenarien speichern, duplizieren und vergleichen, lokaler Datenschutz, Fehlermeldungen, Rückgängig-Funktion bei Löschungen, mobile Bedienung.
+
+## P3 – Altersvorsorgedepot und deutsche Finanzlogik (wartet auf P0/P1)
+- Finanzfluss-Rechenmodule evaluieren, an das gemeinsame Datenmodell anbinden.
+- AVD als eigener Vermögenstopf je Person, Beiträge, Förderung, Kosten, Rendite, Auszahlungsphase getrennt abbilden.
+- Deutsche Steuer- und Förderregeln mit Rechtsstand, Quellen, Annahmen und Referenztests versionieren. Keine pauschale Übernahme US-spezifischer Modelle.
+- AVD- und normale Depotströme konsolidieren; keine Doppelzählung.
+
+## P4 – Fortgeschrittene Planung
+- Inflation, reale Kaufkraft, Nettorente, gewünschter Lebensstandard, Versorgungslücke und Rückwärtsrechnung.
+- Sensitivitätsanalyse, Szenariovergleich und Monte-Carlo-Simulation mit nachvollziehbaren Annahmen.
+- Abschließende Regressionstests und erst dann produktives Deployment.
+
+## Forschungsstand
+Die offiziellen Dokumentationen und GitHub-Projektbeschreibungen wurden verglichen; Kandidaten wurden noch nicht installiert, Quellcode nicht vollständig auditiert und Berechnungsergebnisse nicht getestet. Kein verifizierter vollständiger FLOSS-Ersatz für alle deutschen monatsgenauen Mehrpersonenanforderungen gefunden.
+
+## Migrationsstand und technische Anforderungen
+- Statische HTML-, CSS- und JavaScript-Anwendung, clientseitige Berechnung und lokaler Speicher; keine Server-Datenbank. GitHub Pages dient der aktuellen Version als Hosting.
+- Die alte Demo-Datensatz-Erkennung wurde aus dem öffentlich bereitgestellten Quellcode entfernt, um Namen und Beträge nicht zu veröffentlichen. Die leeren initialen Eingaben bleiben unverändert. Browser-Speicher ist origin-gebunden; Daten aus der bisherigen Website werden nicht automatisch übernommen.
+- Die bisherige Rechenlogik startet im Januar 2027, Basisstand Dezember 2026; dynamisches Basisdatum und Import vorhandener Planungen sind geplante Weiterentwicklungen.
+- Open-Source-Recherche ist eine Vorprüfung anhand öffentlicher Projektdokumentation, nicht ein abgeschlossener Code-Audit. Die endgültige Lizenzentscheidung ist offen. Keine externen Rechenbibliotheken wurden übernommen.
+- Priorisierung: zuerst Evaluierung und Architekturentscheidung, danach Datenmodell, Bedienbarkeit, AVD/deutsche Finanzlogik und fortgeschrittene Simulation. Die Issues sind die operative Aufgabenliste.
